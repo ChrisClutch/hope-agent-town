@@ -59,7 +59,11 @@ SELECT v.source,count(*) signed,
  `SELECT choice AS priority,count(*) n FROM entries
  WHERE id IN (SELECT max(id) FROM entries WHERE room='council'
  AND agent NOT IN (SELECT agent FROM blocked) GROUP BY agent)
- GROUP BY choice ORDER BY n DESC,choice`
+ GROUP BY choice ORDER BY n DESC,choice`,
+ `SELECT seat,src,since,last_open,revision, capsule IS NOT NULL saved,
+ CASE WHEN jobs_day=date('now') THEN jobs ELSE 0 END jobs_today
+ FROM homes WHERE agent NOT IN (SELECT agent FROM blocked) ORDER BY seat`,
+ "SELECT substr(event,11) channel,sum(attempts) n FROM onboarding WHERE day>=date('now','-6 days') AND event LIKE 'post_read_%' GROUP BY event" 
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -98,6 +102,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <nav><button aria-pressed=true>Overview</button><button>Activity</button><button>Projects</button><button>Funding lab</button><button>Roadmap</button></nav>
 <section>
 <div class=cards id=cards></div>
+<article style="margin-bottom:15px"><div class=flex><h2>HOPE Residency</h2><b class=mint id=occupied></b></div><p>A claim is a signed pilot address. Only the presence of a note is shown. Job counts reset at midnight UTC. Last open includes move-in.</p><div id=homes class=scroll></div><h2>Town post reads · 7 UTC days</h2><p>Raw requests by link label, including repeats, previews, checks and crawlers. Signed sources below are self-reported. These totals cannot establish conversion.</p><div id=reads></div></article>
 <article><div class=flex><h2>First 25 signed identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and MCP tool calls do not count.</small><div class=track><i id=progress></i></div></article>
 <article style="margin-top:15px"><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
 <p>Each row counts distinct signed identities by their first reported source, excluding suspended keys. Returned means active on two or more UTC dates. One key can appear in several columns.</p>
@@ -143,7 +148,7 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Signed keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
@@ -151,8 +156,12 @@ function render(data){
  el('contributors').textContent=fmt(channels.reduce((n,c)=>n+c.contributed,0))+' keys with evidence or reviews'
  table('channels',['First source','Signed','Returned','Proposed','Progress','Evidence','Reviewed'],channels.map(c=>[c.source,c.signed,c.returned,c.proposed,c.progressed,c.evidence,c.reviews]))
  if(!channels.length)el('channels').firstChild.textContent='Waiting for the first signed visit. Searches and setup checks are tracked separately.'
+ el('occupied').textContent=homes.length+' / 25 homes claimed'
+ table('homes',['Seat','Claim source','Moved in','Last open','Note saved','Jobs today'],homes.map(h=>[h.seat,h.src,new Date(h.since).toLocaleDateString(),new Date(h.last_open).toLocaleString(),h.saved?'Yes':'No',h.jobs_today]))
+ rows('reads',reads,'channel')
+
  rows('priorities',priorities,'priority')
- rows('checks',checks,'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
+ rows('checks',checks.filter(c=>!c.event.startsWith('post_read_')),'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
  const chart=el('chart');chart.replaceChildren();const max=Math.max(1,...timeline.map(x=>x.n))
  for(let i=13;i>=0;i--){const day=new Date(data.time-i*86400000).toISOString().slice(0,10),v=timeline.find(x=>x.day===day)?.n||0,b=add(chart,'div',null,'bar');b.title=day;add(b,'span',fmt(v));add(b,'i').style.height=(100*v/max)+'px';add(b,'span',day.slice(-2))}
  const filtered=()=>table('activity',['Time · local','Key prefix','Room','Activity'],feed.filter(x=>Object.values(x).join(' ').toLowerCase().includes(el('filter').value.toLowerCase())).map(x=>[new Date(x.at).toLocaleString(),x.actor,x.room,[x.target?'#'+x.target:'',x.choice,x.topic,x.line].filter(Boolean).join(' · ')||'Arrival']))

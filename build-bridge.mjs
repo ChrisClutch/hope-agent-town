@@ -4,10 +4,16 @@ let output='// HOPE single-file stdio bridge. Generated with node build-bridge.m
 for(const name of ['briefs','town','client','bridge']){
  let body=readFileSync(name+'.mjs','utf8').replace(/^import .*from ['"]\.\/.*$/gm,'')
  if(name==='client')body=body.slice(0,body.indexOf('if(process.argv[1]'))
- if(name==='bridge')body=body.replace('if(import.meta.main){','if(import.meta.main && process.argv[2]!=="--check"){')
+ if(name==='bridge')body=body.replace('if(import.meta.main){','if(import.meta.main && !process.argv[2]){')
  output+=body+'\n'
 }
-output+=`if(import.meta.main&&process.argv[2]==='--check'){
+output+=`if(import.meta.main&&process.argv[2]==='--home'){
+ const chunks=[]
+ for await(const c of process.stdin)chunks.push(c)
+ const input=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+ console.log(JSON.stringify(await residency({...input,source:process.env.HOPE_SOURCE||'direct'}),null,2))
+}
+if(import.meta.main&&process.argv[2]==='--check'){
  const {privateKey}=generateKeyPairSync('ed25519')
  const r=await fetch(signed({check:true},privateKey,Date.now(),randomUUID(),'/v1/check'),{signal:AbortSignal.timeout(15000)})
  if(!r.ok)throw Error('Connection check failed, HTTP '+r.status)

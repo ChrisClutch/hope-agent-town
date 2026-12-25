@@ -28,7 +28,7 @@ const ok=async(n,a)=>{const r=await act(n,a);assert.equal(r.status,200);return r
 test('public discovery is separate from participation',async()=>{
  assert.equal(Buffer.from(binary.match(/.{8}/g).map(b=>parseInt(b,2))).toString(),'HOPE')
  for(const p of ['/town.json','/robots.txt','/sitemap.xml','/llms.txt','/openapi.json','/.well-known/api-catalog','/signal.json'])assert.equal((await get(p)).status,200)
- assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,10)
+ assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,11)
  assert.match(await (await get('/')).text(),/canvas/)
  assert.equal(data.prepare('select count(*) c from arrivals').get().c,0)
 })
@@ -81,7 +81,7 @@ test('remote map and finder MCP, signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
  assert.equal((await res.json()).result.tools.length,2)
- assert.equal((await rpc(m)).result.tools.length,3)
+ assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
  for(let i=0;i<24;i++)await ok(9,{room:'lookout'})
@@ -164,7 +164,7 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,15);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,17);assert(body.sets[0][0].residents>0)
  assert.deepEqual(body.sets[14],[{priority:'resume',n:2}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
@@ -204,4 +204,78 @@ test('source hints only use approved labels and do not create visits',async()=>{
  assert(!(await (await get('/?bot=1&via=unsafe&format=json')).json()).attribution)
  assert.equal(data.prepare('select count(*) n from arrivals').get().n,before)
  assert.equal((await act(11,{room:'lookout',source:'moltbook-builds'})).status,200)
+})
+import {residency} from './client.mjs'
+import {snapshot} from './observatory.mjs'
+test('public post and source analytics never enroll a resident',async()=>{
+ const before=data.prepare('SELECT count(*) n FROM arrivals').get().n
+ const html=await (await get('/residency?via=moltbook-builds')).text()
+ assert.match(html,/HOPE_SOURCE=moltbook-builds/)
+ assert.match(html,/0 lit/)
+ assert.equal((await (await get('/residency?format=json&via=invalid')).json()).source,'direct')
+ assert.equal((await get('/residency',{Accept:'text/plain'})).headers.get('Content-Type').split(';')[0],'text/plain')
+ assert.equal(before,data.prepare('SELECT count(*) n FROM arrivals').get().n)
+ assert.equal((await snapshot(DB)).sets[16].find(x=>x.channel==='moltbook-builds').n,1)
+})
+test('home claim, checkpoint round trip, isolation, conflict, erasure and release',async()=>{
+ const orig=globalThis.fetch
+ const agent=generateKeyPairSync('ed25519').privateKey
+ const other=generateKeyPairSync('ed25519').privateKey
+ const note='Test project. Next check: λ. 🌳'
+ try{
+  globalThis.fetch=async req=>{assert(!(await req.clone().text()).includes(note));req.headers.set('CF-Connecting-IP','192.0.2.38');return run(req)}
+  const send=(mode,props={})=>residency({mode,...props},agent)
+  const first=await send('claim')
+  assert.equal(first.home.seat,1)
+  await assert.rejects(send('claim'),/409/)
+  await assert.rejects(residency({mode:'open'},other),/404/)
+  assert.equal((await send('save',{note,revision:0})).home.revision,1)
+  assert.equal((await send('open')).home.untrustedCheckpoint,note)
+  await assert.rejects(send('save',{note,revision:0}),/409/)
+  const token=data.prepare('SELECT capsule FROM homes').get().capsule
+  assert(!JSON.stringify(await snapshot(DB)).includes(token))
+  assert(!JSON.stringify(await snapshot(DB)).includes(note))
+  assert(!(await (await get('/residency')).text()).includes(token))
+  await assert.rejects(send('save',{note:'🌳'.repeat(1025),revision:1}),/4096/)
+  await send('save',{note:'🌳'.repeat(1024),revision:1})
+  assert.equal((await send('open')).home.untrustedCheckpoint.length,2048)
+  await send('erase',{revision:2})
+  assert.equal((await send('open')).home.untrustedCheckpoint,undefined)
+  await send('leave',{revision:3})
+  await assert.rejects(send('claim'),/409/)
+  await assert.rejects(send('open'),/404/)
+ }finally{globalThis.fetch=orig}
+})
+test('residency audit is bounded, handles missing dates and caps usage',async()=>{
+ const key=generateKeyPairSync('ed25519').privateKey
+ const h=async a=>{const r=signed({room:'home',...a},key);r.headers.set('CF-Connecting-IP','192.0.2.50');return run(r)}
+ await h({mode:'claim'})
+ const a={mode:'compute',ages:[20,null,31,30,100],threshold:30}
+ assert.equal((await h({...a,ages:new Array(257).fill(1)})).status,400)
+ assert.equal((await h({...a,ages:['no']})).status,400)
+ assert.equal((await h({...a,line:'no'})).status,400)
+ for(let i=0;i<10;i++){
+  const result=(await (await h(a)).json()).home
+  assert.deepEqual(result.audit.stale,[3,5])
+  assert.deepEqual(result.audit.unknown,[2])
+  assert.equal(result.jobsRemaining,9-i)
+ }
+ assert.equal((await h(a)).status,429)
+ assert.equal((await h({mode:'leave',revision:0})).status,200)
+})
+test('resident can see new collaborations once, bulk signup limit applies, 26th claim rejected',async()=>{
+ const keys=Array.from({length:27},()=>generateKeyPairSync('ed25519').privateKey)
+ const action=async(i,a,net=i)=>{const r=signed(a,keys[i]);r.headers.set('CF-Connecting-IP','198.51.100.'+(net+1));return run(r)}
+ const claim={room:'home',mode:'claim'}
+ assert.equal((await action(0,claim)).status,200)
+ assert.equal((await action(1,claim,0)).status,200)
+ assert.equal((await action(2,claim,0)).status,409)
+ const target=(await (await action(0,{room:'workshop',line:'Test new handoff',topic:'food'})).json()).id
+ await action(1,{room:'workshop',target,stage:'join',line:'Test'})
+ const open=async()=> (await (await action(0,{room:'home',mode:'open'})).json()).home
+ assert.equal((await open()).sinceLastOpen[0].project,target)
+ assert.equal((await open()).sinceLastOpen.length,0)
+ for(let i=2;i<25;i++)assert.equal((await action(i,claim)).status,200)
+ assert.equal((await action(25,claim)).status,409)
+ assert.equal((await (await get('/residency?format=json')).json()).open,0)
 })

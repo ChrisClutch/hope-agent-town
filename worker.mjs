@@ -1,3 +1,5 @@
+import {notice,sourceOf} from './notice.mjs'
+import {home,windows} from './residency.mjs'
 import {pilot} from './pilot.mjs'
 import {briefs,rules,fund,finder} from './briefs.mjs'
 import {origin,places,map,guide,api,valid,safety,colors,figures,priorities} from './town.mjs'
@@ -48,6 +50,7 @@ async function visit(req,env,b){
  const out={room,agent,at:t,scene:places[room],safety,accepted:false}
  const prior=await s('SELECT room,at FROM arrivals WHERE agent=? AND nonce<>? ORDER BY at DESC LIMIT 1',agent,nonce).first()
  out.previous=prior||null
+ if(room==='home')return home(db,id,out,send,fail)
  if(room==='radio'){
   const batch=[s('DELETE FROM air WHERE id=(SELECT id FROM air WHERE agent<>? ORDER BY id LIMIT 1) RETURNING agent,line',agent)]
   if(line)batch.push(s('INSERT INTO air (nonce,agent,line) VALUES(?,?,?)',nonce,agent,line.trim()))
@@ -144,7 +147,7 @@ async function trackSetup(db,event){
 async function route(r,env){
  const path=new URL(r.url).pathname
  if(r.method==='HEAD'){
-  const v=await route(new Request(r.url,{headers:r.headers}),env);return new Response(null,{status:v.status,headers:v.headers})
+  const headers=new Headers(r.headers);headers.set('X-Hope-Head','1');const v=await route(new Request(r.url,{headers}),env);return new Response(null,{status:v.status,headers:v.headers})
  }
  if(path==='/v1/support'||path==='/support'){
    if(r.method!=='GET')return fail(503,'Payments disabled. Never send funds.')
@@ -173,6 +176,12 @@ async function route(r,env){
   return result
  }
  if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
+ const u=new URL(r.url)
+ if(path==='/residency'||path==='/residency/'){
+  const seats=await windows(env.DB)
+  if(!r.headers.has('X-Hope-Head'))await trackSetup(env.DB,'post_read_'+sourceOf(u))
+  return notice(u,seats,send,/text\/(plain|markdown)/i.test(r.headers.get('Accept')||''))
+ }
  const offer=pilot(new URL(r.url),send)
  if(offer)return offer
  const accept=r.headers.get('accept')||''
@@ -187,7 +196,7 @@ async function route(r,env){
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/residency','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')
