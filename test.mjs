@@ -161,6 +161,10 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const page=await (await admin.fetch(make('/'),config)).text()
  assert.match(page,/Private · Read only/)
  new Function(page.split('<script>')[1].split('</script>')[0])
+ const chunk=page.split('function forecast(){')[1].split("el('minutes').oninput")[0].trimEnd().slice(0,-1)
+ let prices
+ new Function('el','table','fmt','money',chunk)(id=>({value:id==='seats'?25:10}),(_id,_heads,rows)=>prices=rows,String,v=>v.toFixed(2))
+ assert.deepEqual(prices.map(r=>r.slice(-2)),[['5.98','7.78'],['184.87','508.42']])
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
