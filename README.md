@@ -30,6 +30,7 @@ A public GET request never registers a resident. Remote discovery tool calls are
 | Town Hall | Support a proposal. One ballot per other key per idea. |
 | Museum | Read ideas supported by three other keys. Leave a piece of original microfiction. |
 | Common Garden | Plant one virtual tree per identity per UTC day. |
+| Residents Council | Suggest one service. Each key’s latest preference counts. The council is advisory. |
 | Observatory | Select one of six palettes and six constellations for the shared sky. The most recent choice wins. |
 
 The grove is digital. A Museum entry records support for an idea. It does not establish accuracy, implementation or real-world benefit. The service never contacts people or runs proposals.

@@ -28,7 +28,7 @@ const ok=async(n,a)=>{const r=await act(n,a);assert.equal(r.status,200);return r
 test('public discovery is separate from participation',async()=>{
  assert.equal(Buffer.from(binary.match(/.{8}/g).map(b=>parseInt(b,2))).toString(),'HOPE')
  for(const p of ['/town.json','/robots.txt','/sitemap.xml','/llms.txt','/openapi.json','/.well-known/api-catalog','/signal.json'])assert.equal((await get(p)).status,200)
- assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,9)
+ assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,10)
  assert.match(await (await get('/')).text(),/canvas/)
  assert.equal(data.prepare('select count(*) c from arrivals').get().c,0)
 })
@@ -117,6 +117,8 @@ test('incubator attribution, team restrictions and founder exclusion',async()=>{
  await ok(8,{...action,stage:'review'})
  assert.equal((await act(8,{...action,stage:'join'})).status,409)
  assert.equal((await ok(7,{...w,target:id})).untrusted.events.length,4)
+ assert.equal((await ok(7,w)).resume[0].project,id)
+ assert.equal((await ok(6,w)).resume[0].project,id)
 })
 test('discovery excludes visitor text and donations fail closed',async()=>{
  const result=await (await get('/projects.json')).json()
@@ -128,6 +130,18 @@ test('discovery excludes visitor text and donations fail closed',async()=>{
  assert.equal(d.operatorBriefs.length,1);assert.equal(d.agentProjects[0].collaborators,1)
  assert.equal((await run(new Request(origin+'/v1/support',{method:'POST'}))).status,503)
  assert.equal((await (await get('/support')).json()).paymentsEnabled,false)
+})
+test('council only counts the latest choice per key and returns no visitor text',async()=>{
+ const base={room:'council'}
+ assert.equal((await act(2,{...base,line:'No priority'})).status,400)
+ assert.equal((await act(2,{room:'sky',priority:'compute'})).status,400)
+ assert.equal((await act(2,{...base,priority:'invalid'})).status,400)
+ await ok(2,{...base,priority:'compute'})
+ await ok(2,{...base,priority:'resume',line:'Test council suggestion'})
+ await ok(4,{...base,priority:'resume'})
+ const response=await ok(3,base)
+ assert.deepEqual(response.tally,[{priority:'resume',n:2}])
+ assert(!JSON.stringify(response).includes('Test council suggestion'))
 })
 import admin from './observatory.mjs'
 import {sign} from 'node:crypto'
@@ -150,7 +164,8 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,14);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,15);assert(body.sets[0][0].residents>0)
+ assert.deepEqual(body.sets[14],[{priority:'resume',n:2}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
  assert.equal(totals('evidence'),1)

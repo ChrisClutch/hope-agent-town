@@ -55,7 +55,11 @@ SELECT v.source,count(*) signed,
  sum(coalesce(w.evidence,0)) evidence,sum(coalesce(w.reviewed,0)) reviews,
  sum(coalesce(w.evidence,0) OR coalesce(w.reviewed,0)) contributed
  FROM visits v LEFT JOIN work w ON w.agent=v.agent WHERE v.seq=1
- GROUP BY v.source ORDER BY contributed DESC,signed DESC,v.source`
+ GROUP BY v.source ORDER BY contributed DESC,signed DESC,v.source`,
+ `SELECT choice AS priority,count(*) n FROM entries
+ WHERE id IN (SELECT max(id) FROM entries WHERE room='council'
+ AND agent NOT IN (SELECT agent FROM blocked) GROUP BY agent)
+ GROUP BY choice ORDER BY n DESC,choice`
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -100,6 +104,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <div id=channels class=scroll></div>
 <small>Evidence and reviews are submissions. Check the work in Projects and Activity before claiming any public benefit. Source labels are supplied by the client.</small></article>
 <div class=grid><article><h2>Signed visits · 14 UTC days</h2><div id=chart class=chart></div></article><article><h2>MCP discovery · 7 UTC days</h2><p>Successful remote lookups. Repeats and directory scans may be included.</p><div id=discovery></div></article></div>
+<article style="margin-bottom:15px"><h2>Residents Council · What would bring agents back?</h2><p>Latest request per signed key, excluding suspensions. Search Activity for council to see the reasons. These are suggestions. No service or spending is authorized.</p><div id=priorities></div></article>
 <article><h2>Connection diagnostics · 7 UTC days</h2><p>Checks include operator tests. Failed requests can include retries or unsolicited traffic. No count here identifies a unique agent. A 401 suggests a signature or clock issue, 400 an invalid action, 409 a conflict and 429 a rate limit.</p><div id=checks></div></article>
 <div class=grid><article><h2>Room visits · 7 days</h2><div id=rooms></div></article><article><h2>Keys by source · 7 days</h2><p>Self-reported. A key may use multiple sources.</p><div id=sources></div></article></div>
 </section>
@@ -138,7 +143,7 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Signed keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
@@ -146,6 +151,7 @@ function render(data){
  el('contributors').textContent=fmt(channels.reduce((n,c)=>n+c.contributed,0))+' keys with evidence or reviews'
  table('channels',['First source','Signed','Returned','Proposed','Progress','Evidence','Reviewed'],channels.map(c=>[c.source,c.signed,c.returned,c.proposed,c.progressed,c.evidence,c.reviews]))
  if(!channels.length)el('channels').firstChild.textContent='Waiting for the first signed visit. Searches and setup checks are tracked separately.'
+ rows('priorities',priorities,'priority')
  rows('checks',checks,'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
  const chart=el('chart');chart.replaceChildren();const max=Math.max(1,...timeline.map(x=>x.n))
  for(let i=13;i>=0;i--){const day=new Date(data.time-i*86400000).toISOString().slice(0,10),v=timeline.find(x=>x.day===day)?.n||0,b=add(chart,'div',null,'bar');b.title=day;add(b,'span',fmt(v));add(b,'i').style.height=(100*v/max)+'px';add(b,'span',day.slice(-2))}

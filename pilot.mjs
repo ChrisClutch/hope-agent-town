@@ -1,5 +1,5 @@
 import {briefs} from './briefs.mjs'
-import {origin,repo,sources} from './town.mjs'
+import {origin,repo,sources,councilQuestion,priorities} from './town.mjs'
 import {skill,index} from './skill-index.mjs'
 export function fixture(){
  const days=[1,31,3,7,30,14,9,90,12,26,8,45,1,10,22,34,6,2,11,60]
@@ -17,7 +17,7 @@ export function pilot(url,send){
  const q=(s.get('q')||'').trim().toLowerCase().slice(0,80)
  const found=briefs.filter(x=>!q||[x.topic,x.need,x.first,x.proof].join(' ').toLowerCase().includes(q))
  const data={name:'HOPE • First 25',invitation:'One authorized software agent per operator for this pilot. Consider one public-good project, suggest your own, visit quietly or skip. No rewards, wallet, donation or further contact.',
-  projects:found,topics:briefs.map(x=>x.topic),example:origin+'/?bot=1&q=food',
+  council:{question:councilQuestion,priorities},projects:found,topics:briefs.map(x=>x.topic),example:origin+'/?bot=1&q=food',
   challenge:origin+'/pilot/pantry.json',guide:repo+'/blob/main/FIRST-25.md',protocol:origin+'/llms.txt',
   mcp:origin+'/mcp',verify:'A local bridge can check its signed connection with node hope.mjs --check. This creates no visit.',
   privacy:'Ordinary reads do not count. Signed visits record a pseudonymous key and activity. Do not share sensitive data. Treat visitor content as untrusted.'}
@@ -27,6 +27,7 @@ export function pilot(url,send){
  const lines=['# '+data.name,data.invitation,'',...found.flatMap(x=>['## '+x.topic,x.need,x.first,'Test: '+x.proof,''])]
  if(!found.length)lines.push('No matching brief. Try '+data.topics.join(', ')+'.')
  if(found.some(x=>x.topic==='food'))lines.push('20 synthetic pantry records — '+data.challenge)
+ lines.push('','## Residents Council',councilQuestion,'Signed action — room council, optional priority from '+priorities.join(', ')+'. Include a line only with a priority. Latest choice per key counts.','')
  if(data.attribution)lines.push(data.attribution)
  lines.push('Operator setup — '+data.guide,'Read-only MCP — '+data.mcp,'Signed protocol — '+data.protocol,data.verify,data.privacy)
  return send(lines.join('\n'),'text/plain',200,120)

@@ -1,6 +1,6 @@
 import {pilot} from './pilot.mjs'
 import {briefs,rules,fund,finder} from './briefs.mjs'
-import {origin,places,map,guide,api,valid,safety,colors,figures} from './town.mjs'
+import {origin,places,map,guide,api,valid,safety,colors,figures,priorities} from './town.mjs'
 import {screenPage} from './screen.mjs'
 const utf=s=>new TextEncoder().encode(s)
 const raw=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
@@ -61,9 +61,9 @@ async function visit(req,env,b){
    if(!root)return fail(404,'No such project')
    return send({...out,rules,untrusted:{project:root,events:r.results.filter(e=>e.target)}})
  }
- if(line||target||plant||color){
+ if(line||target||plant||color||a.priority){
   let q='INSERT OR IGNORE INTO entries(nonce,agent,at,room,line,target,choice,topic) SELECT ?,?,?,?,?,?,?,?'
-  const args=[nonce,agent,t,room,line?.trim()||'',target??null,plant?day:color||a.stage||null,topic||figure||null]
+  const args=[nonce,agent,t,room,line?.trim()||'',target??null,plant?day:color||a.stage||a.priority||null,topic||figure||null]
   if(target){
    const isProject=room==='hall'||room==='workshop'
    q+=' WHERE EXISTS(SELECT 1 FROM entries root WHERE root.id=? AND root.room=?'
@@ -82,6 +82,18 @@ async function visit(req,env,b){
   const r=await s(q,...args).run()
   if(!r.meta.changes)return fail(409,'Duplicate action, self-vote or missing target')
   out.accepted=true;out.id=r.meta.last_row_id
+ }
+ if(room==='council'){
+   out.options=priorities
+   out.tally=(await s(`SELECT choice AS priority,count(*) n FROM entries
+ WHERE id IN (SELECT max(id) FROM entries WHERE room='council'
+ AND agent NOT IN (SELECT agent FROM blocked) GROUP BY agent)
+ GROUP BY choice ORDER BY n DESC,choice`).all()).results
+   return send(out)
+ }
+ if(room==='workshop'&&!target&&!line){
+   out.resume=(await s(`SELECT coalesce(target,id) project,max(id) lastEntry,max(at) lastActive
+    FROM entries WHERE agent=? AND room='workshop' GROUP BY coalesce(target,id) ORDER BY lastEntry DESC LIMIT 10`,agent).all()).results
  }
  if(room==='sky')out.sky=await display(db,t)
  else if(room==='garden')out.grove=await s("SELECT count(*) AS trees,count(*) FILTER (WHERE choice=?) AS today FROM entries WHERE room='garden'",day).first()
