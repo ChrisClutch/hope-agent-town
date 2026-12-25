@@ -8,7 +8,7 @@ import {screenPage} from './screen.mjs'
 const utf=s=>new TextEncoder().encode(s)
 const raw=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')
-const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
+const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
 function send(x,type='application/json',status=200,ttl=0,headers={}){
  return new Response(x===null?null:typeof x==='string'?x:JSON.stringify(x),{status,headers:{...common,'Content-Type':type+'; charset=utf-8','Cache-Control':ttl?'public, max-age='+ttl:'no-store',...headers}})
 }
@@ -152,8 +152,25 @@ async function track(db,key){
 async function trackSetup(db,event){
  try{await bind(db)("INSERT INTO onboarding(day,event,attempts) VALUES(date('now'),?,1) ON CONFLICT(day,event) DO UPDATE SET attempts=attempts+1",event).run()}catch{}
 }
+function playBeacon(req,bytes){
+ if(!bytes)return new Response(null,{status:503})
+ const size=bytes.byteLength,range=req.headers.get('Range')
+ const headers={'Content-Type':'audio/mpeg','Cache-Control':'public, max-age=86400','Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff'}
+ let start=0,end=size-1
+ if(range&&req.method==='GET'){
+  const part=/^bytes=(\d*)-(\d*)$/.exec(range)
+  if(part?.[1]){start=Number(part[1]);if(part[2])end=Math.min(end,Number(part[2]))}
+  else if(part?.[2])start=Math.max(0,size-Number(part[2]))
+  else start=size
+  if(start>end)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}})
+  headers['Content-Range']='bytes '+start+'-'+end+'/'+size
+ }
+ headers['Content-Length']=String(end-start+1)
+ return new Response(req.method==='HEAD'?null:bytes.slice(start,end+1),{headers,status:headers['Content-Range']?206:200})
+}
 async function route(r,env){
  const u=new URL(r.url),path=u.pathname
+ if(path==='/beacon.mp3'&&['GET','HEAD'].includes(r.method))return playBeacon(r,env.BEACON)
  const accept=r.headers.get('accept')||''
  const browser=r.headers.get('Sec-Fetch-Mode')==='navigate'||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
  const residency=path==='/residency'||path==='/residency/'

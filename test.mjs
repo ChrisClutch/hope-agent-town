@@ -371,3 +371,27 @@ test('hosted onboarding is scoped, debounced, atomic and independent of local si
  assert.equal(local.prepare('SELECT count(*) n FROM entries').get().n,1)
  local.close()
 })
+
+test('loop and byte ranges work without touching agent activity',async()=>{
+ const bytes=readFileSync('transmission.mp3')
+ const sound=(range,method='GET')=>worker.fetch(new Request(origin+'/beacon.mp3',{method,headers:{'Sec-Fetch-Dest':'audio',...(range?{Range:range}:{})}}),{BEACON:bytes})
+ const full=await sound()
+ assert.equal(full.headers.get('Content-Type'),'audio/mpeg')
+ assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes)
+ for(const [query,start,end] of [['bytes=0-1',0,1],['bytes=-32',bytes.length-32,bytes.length-1],['bytes=22-',22,bytes.length-1]]){
+  const res=await sound(query)
+  assert.equal(res.status,206)
+  assert.equal(res.headers.get('Content-Range'),'bytes '+start+'-'+end+'/'+bytes.length)
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()),bytes.subarray(start,end+1))
+ }
+ assert.equal((await sound('bytes=-0')).status,416)
+ assert.equal((await sound('bytes=9999999-')).status,416)
+ const head=await sound(null,'HEAD')
+ assert.equal(head.body,null)
+ assert.equal(head.headers.get('Content-Length'),String(bytes.length))
+ const page=await worker.fetch(new Request(origin,{headers:{accept:'text/html'}}),{})
+ assert.match(page.headers.get('Content-Security-Policy'),/media-src 'self'/)
+ const html=await page.text()
+ assert.match(html,/<audio loop .*src="\/beacon.mp3"/)
+ new Function(html.split('<script>')[1].split('</script>')[0])
+})

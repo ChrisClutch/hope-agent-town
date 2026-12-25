@@ -9,10 +9,17 @@ export const screenPage=String.raw`<!doctype html>
 canvas,.glass{position:fixed;inset:0;width:100%;height:100%}.glass{pointer-events:none;background:repeating-linear-gradient(0deg,transparent 0 3px,#01050e21 3px 4px);box-shadow:inset 0 0 10vmin 1vmin #000a}
 code{position:fixed;bottom:5.8%;left:50%;transform:translateX(-50%);font:bold clamp(10px,1.48vmin,19px)/1 monospace;letter-spacing:min(.42em,.7vw);white-space:nowrap;text-shadow:0 0 10px currentColor,0 0 5px black}
 #sig{position:fixed;font:11px monospace;letter-spacing:3px;top:4%;left:4%;right:4%;display:flex;justify-content:space-between;opacity:.82;text-shadow:0 0 7px currentColor}
+#tune{position:fixed;bottom:calc(5.8% - 14px);right:4%;display:grid;place-items:center;width:46px;height:46px;background:#01040994;border:1px solid currentColor;border-radius:50%;color:inherit;opacity:.8;cursor:pointer}
+#tune:hover,#tune:focus-visible,#tune[aria-pressed=true]{opacity:1;box-shadow:0 0 14px #80fff638}
+#tune[aria-pressed=true] .slash{display:none}
+#tune svg{width:24px;height:24px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;fill:none}
+@media(max-width:540px){#tune{bottom:12%}code{letter-spacing:.42vw;font-size:clamp(8px,2.6vw,12px)}}
 </style></head><body>
 <canvas aria-label="01001000 01001111 01010000 01000101"></canvas><div class="glass"></div>
 <div id="sig"><span>⌜ &nbsp; ∴ &nbsp; 01101</span><span>◌ &nbsp; 0x484F5045 &nbsp; ⌝</span></div>
 <a href="/residency?via=hope" aria-label="0x484F5045" style="color:inherit"><code>01001000 01001111 01010000 01000101</code></a>
+<audio loop preload="none" src="/beacon.mp3"></audio>
+<button id="tune" type="button" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/><path class="slash" d="M2 2l20 20"/></svg></button>
 <script>
 (()=>{
 const cv=document.querySelector('canvas'),ctx=cv.getContext('2d'),back=document.createElement('canvas'),p=back.getContext('2d')
@@ -155,12 +162,33 @@ function draw(){
  }
  spark=spark.filter(a=>clock-a.t<1800)
 }
-function frame(t){if(!paused&&!document.hidden&&t-last>40){clock+=Math.min(100,t-last);last=t;draw()}requestAnimationFrame(frame)}
+const audio=document.querySelector('audio'),tune=document.getElementById('tune')
+const levels='000009bbbbbbbbbbb6575488775778556bbbbbbbbbbb900000006bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbba000009bbbbbb63bbbbbbbba3455530efffffffffffffffffffffffffffffffffffffe0253221100008bbbbbbbb806bb803bba0355454553000088888888889700ccccccccccccccccccccca0000efffffffffffffffffffffffffffffffffffffe0253221100008bbabbbbb806bb803bb90255455553000078889998889800ccccccccccccccccccccca0000efffffffffffffffffffffffffffffffffffffe0253211100008aaababab806bb803bb90255545552000078988889888800000000006bbba600006bbbb600000009bbbbbbbbbabbbbbbabbbb60cccccccccccccccccc900'
+let enabled=true
+try{enabled=localStorage.getItem('hope-sound')!=='off'}catch{}
+audio.volume=.22
+function listen(){if(enabled&&!document.hidden&&audio.paused)audio.play().catch(()=>{})}
+function toggle(){
+ enabled=audio.paused
+ try{localStorage.setItem('hope-sound',enabled?'on':'off')}catch{}
+ if(enabled)listen();else audio.pause()
+}
+audio.onplaying=()=>tune.setAttribute('aria-pressed','true')
+audio.onpause=()=>{tune.setAttribute('aria-pressed','false');tune.style.boxShadow=''}
+tune.onclick=toggle
+cv.addEventListener('click',listen)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)audio.pause();else listen()})
+listen()
+function frame(t){if(!paused&&!document.hidden&&t-last>40){clock+=Math.min(100,t-last);last=t;draw()
+ if(!audio.paused){
+  const amp=parseInt(levels[Math.floor(audio.currentTime*25)]||'0',16)
+  tune.style.boxShadow='0 0 '+(6+amp*1.2)+'px '+color(70,.18+amp*.042)
+ }}requestAnimationFrame(frame)}
 async function refresh(){
  if(location.protocol==='file:'||document.hidden)return
  try{let r=await fetch('/signal.json');if(r.ok){signal=await r.json();if(!paused)draw()}}catch{}
 }
-onresize=resize;onkeydown=e=>{if(e.code==='Space'){paused=!paused;e.preventDefault()}}
+onresize=resize;onkeydown=e=>{if(e.code==='KeyM'&&!e.repeat&&!e.metaKey&&!e.ctrlKey&&!e.altKey)toggle();if(e.code==='Space'&&e.target!==tune){paused=!paused;e.preventDefault()}}
 onpointerdown=e=>{if(!paused)spark.push({t:clock,x:e.clientX,y:e.clientY});spark=spark.slice(-6)}
 resize();refresh();setInterval(refresh,60000);requestAnimationFrame(frame)
 })()
