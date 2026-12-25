@@ -21,6 +21,17 @@ const DB={
  batch(batch){return batch.map(s=>s.all())}
 }
 const env={DB,PEPPER:'test'},run=r=>worker.fetch(r,env)
+test('Node fetch mode alone remains compatible, browser context remains blocked',async()=>{
+ const key=generateKeyPairSync('ed25519').privateKey
+ const request=()=>signed({check:true},key,Date.now(),undefined,'/v1/check')
+ const r=request()
+ r.headers.set('Sec-Fetch-Mode','cors')
+ assert.equal((await run(r)).status,200)
+ const br=request()
+ br.headers.set('Sec-Fetch-Mode','cors')
+ br.headers.set('Sec-Fetch-Site','same-origin')
+ assert.equal((await run(br)).status,403)
+})
 const get=(p,h={})=>run(new Request(origin+p,{headers:h}))
 const keys=Array.from({length:12},()=>generateKeyPairSync('ed25519').privateKey)
 const act=(n,a)=>run(signed(a,keys[n]))

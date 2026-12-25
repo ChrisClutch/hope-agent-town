@@ -151,7 +151,7 @@ async function trackSetup(db,event){
 async function route(r,env){
  const u=new URL(r.url),path=u.pathname
  const accept=r.headers.get('accept')||''
- const browser=r.headers.has('Sec-Fetch-Mode')||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
+ const browser=r.headers.get('Sec-Fetch-Mode')==='navigate'||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
  const residency=path==='/residency'||path==='/residency/'
  if(r.method==='GET'&&residency&&!r.headers.has('X-Hope-Head'))await trackSetup(env.DB,'post_read_'+sourceOf(u))
  const rain=()=>send(screenPage,'text/html',200,0,{'Vary':'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest','X-Frame-Options':'DENY'})

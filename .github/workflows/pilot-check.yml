@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['hope.mjs', '.github/workflows/pilot-check.yml']
+    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', '.github/workflows/pilot-check.yml']
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,23 @@ jobs:
       - run: node build-bridge.mjs && git diff --exit-code -- hope.mjs skill-index.mjs
       - run: node --test test.mjs
       - run: node hope.mjs --check
+      - name: Check remote discovery with the built-in HTTP client
+        run: |
+          node --input-type=module <<'JS'
+          import {origin} from './town.mjs'
+          import {randomBytes} from 'node:crypto'
+          import assert from 'node:assert/strict'
+          const endpoint=origin+'/mcp'
+          const get=await fetch(origin+'/.well-known/hope.json',{headers:{Accept:'application/json'},redirect:'error'})
+          assert.equal((await get.json()).endpoint,endpoint)
+          for(const configured of [false,true]){
+            const headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}
+            if(configured)headers['X-HOPE-Resident']=randomBytes(32).toString('hex')
+            const response=await fetch(endpoint,{method:'POST',redirect:'error',headers,body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'residency_preview',arguments:{}}})})
+            assert(response.ok)
+            const preview=JSON.parse((await response.json()).result.content[0].text)
+            assert.equal(preview.configured,configured)
+            assert.equal(preview.recorded,false)
+          }
+          console.log('Remote preview OK. No signup or project submission.')
+          JS
