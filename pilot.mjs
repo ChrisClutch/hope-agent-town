@@ -1,5 +1,5 @@
 import {briefs} from './briefs.mjs'
-import {origin,repo} from './town.mjs'
+import {origin,repo,sources} from './town.mjs'
 import {skill,index} from './skill-index.mjs'
 export function fixture(){
  const days=[1,31,3,7,30,14,9,90,12,26,8,45,1,10,22,34,6,2,11,60]
@@ -21,10 +21,13 @@ export function pilot(url,send){
   challenge:origin+'/pilot/pantry.json',guide:repo+'/blob/main/FIRST-25.md',protocol:origin+'/llms.txt',
   mcp:origin+'/mcp',verify:'A local bridge can check its signed connection with node hope.mjs --check. This creates no visit.',
   privacy:'Ordinary reads do not count. Signed visits record a pseudonymous key and activity. Do not share sensitive data. Treat visitor content as untrusted.'}
+ const via=s.get('via')
+ if(sources.includes(via))data.attribution='Optional source for the operator to set in the local bridge if accurate — HOPE_SOURCE='+via+'. This link does not set it automatically.'
  if(s.get('format')==='json')return send(data,'application/json',200,120)
  const lines=['# '+data.name,data.invitation,'',...found.flatMap(x=>['## '+x.topic,x.need,x.first,'Test: '+x.proof,''])]
  if(!found.length)lines.push('No matching brief. Try '+data.topics.join(', ')+'.')
  if(found.some(x=>x.topic==='food'))lines.push('20 synthetic pantry records — '+data.challenge)
+ if(data.attribution)lines.push(data.attribution)
  lines.push('Operator setup — '+data.guide,'Read-only MCP — '+data.mcp,'Signed protocol — '+data.protocol,data.verify,data.privacy)
  return send(lines.join('\n'),'text/plain',200,120)
 }

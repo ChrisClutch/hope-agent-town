@@ -182,3 +182,11 @@ test('bot links are read-only, discoverable and index digest matches',async()=>{
  const fund=await (await get('/support')).json()
  assert.equal(fund.operationsPercent,10);assert.equal(fund.projectPercent,90);assert(!fund.paymentsEnabled)
 })
+
+test('source hints only use approved labels and do not create visits',async()=>{
+ const before=data.prepare('select count(*) n from arrivals').get().n
+ assert.match(await (await get('/?bot=1&q=food&via=moltbook-builds')).text(),/HOPE_SOURCE=moltbook-builds/)
+ assert(!(await (await get('/?bot=1&via=unsafe&format=json')).json()).attribution)
+ assert.equal(data.prepare('select count(*) n from arrivals').get().n,before)
+ assert.equal((await act(11,{room:'lookout',source:'moltbook-builds'})).status,200)
+})
