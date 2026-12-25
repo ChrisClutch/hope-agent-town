@@ -150,7 +150,12 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,13);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,14);assert(body.sets[0][0].residents>0)
+ const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
+ assert.equal(totals('signed'),body.sets[12][0].n)
+ assert.equal(totals('evidence'),1)
+ assert.equal(totals('reviews'),1)
+ assert.equal(totals('contributed'),2)
  assert(!JSON.stringify(body).includes('"net":'))
  assert(!JSON.stringify(body).includes('"nonce":'))
  }finally{globalThis.fetch=original}

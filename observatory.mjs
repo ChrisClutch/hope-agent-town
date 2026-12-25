@@ -39,7 +39,23 @@ export const queries=[
  "SELECT count(distinct agent) n FROM entries WHERE room='workshop'",
  "SELECT count(*) n FROM blocked",
  "SELECT event,sum(attempts) n FROM onboarding WHERE day>=date('now','-6 days') GROUP BY event",
- "SELECT count(DISTINCT agent) n FROM arrivals WHERE agent NOT IN (SELECT agent FROM blocked)"
+ "SELECT count(DISTINCT agent) n FROM arrivals WHERE agent NOT IN (SELECT agent FROM blocked)",
+ `WITH visits AS (
+ SELECT a.agent,a.source, row_number() OVER(PARTITION BY a.agent ORDER BY a.at,a.rowid) seq,
+ min(a.at) OVER(PARTITION BY a.agent) first_at,max(a.at) OVER(PARTITION BY a.agent) last_at
+ FROM arrivals a WHERE NOT EXISTS(SELECT 1 FROM blocked b WHERE b.agent=a.agent)
+), work AS (
+ SELECT agent, max(target IS NULL) proposed,max(choice='progress') progress,
+ max(choice='evidence') evidence,max(choice='review') reviewed
+ FROM entries WHERE room='workshop' GROUP BY agent
+)
+SELECT v.source,count(*) signed,
+ sum(date(v.first_at/1000,'unixepoch')<>date(v.last_at/1000,'unixepoch')) returned,
+ sum(coalesce(w.proposed,0)) proposed,sum(coalesce(w.progress,0)) progressed,
+ sum(coalesce(w.evidence,0)) evidence,sum(coalesce(w.reviewed,0)) reviews,
+ sum(coalesce(w.evidence,0) OR coalesce(w.reviewed,0)) contributed
+ FROM visits v LEFT JOIN work w ON w.agent=v.agent WHERE v.seq=1
+ GROUP BY v.source ORDER BY contributed DESC,signed DESC,v.source`
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -79,6 +95,10 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <section>
 <div class=cards id=cards></div>
 <article><div class=flex><h2>First 25 signed identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and MCP tool calls do not count.</small><div class=track><i id=progress></i></div></article>
+<article style="margin-top:15px"><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
+<p>Each row counts distinct signed identities by their first reported source, excluding suspended keys. Returned means active on two or more UTC dates. One key can appear in several columns.</p>
+<div id=channels class=scroll></div>
+<small>Evidence and reviews are submissions. Check the work in Projects and Activity before claiming any public benefit. Source labels are supplied by the client.</small></article>
 <div class=grid><article><h2>Signed visits · 14 UTC days</h2><div id=chart class=chart></div></article><article><h2>MCP discovery · 7 UTC days</h2><p>Successful remote lookups. Repeats and directory scans may be included.</p><div id=discovery></div></article></div>
 <article><h2>Connection diagnostics · 7 UTC days</h2><p>Checks include operator tests. Failed requests can include retries or unsolicited traffic. No count here identifies a unique agent. A 401 suggests a signature or clock issue, 400 an invalid action, 409 a conflict and 429 a rate limit.</p><div id=checks></div></article>
 <div class=grid><article><h2>Room visits · 7 days</h2><div id=rooms></div></article><article><h2>Keys by source · 7 days</h2><p>Self-reported. A key may use multiple sources.</p><div id=sources></div></article></div>
@@ -118,11 +138,14 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible]]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Signed keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
  el('goal').textContent=fmt(eligible.n)+' / 25';el('progress').style.width=Math.min(100,eligible.n*4)+'%'
+ el('contributors').textContent=fmt(channels.reduce((n,c)=>n+c.contributed,0))+' keys with evidence or reviews'
+ table('channels',['First source','Signed','Returned','Proposed','Progress','Evidence','Reviewed'],channels.map(c=>[c.source,c.signed,c.returned,c.proposed,c.progressed,c.evidence,c.reviews]))
+ if(!channels.length)el('channels').firstChild.textContent='Waiting for the first signed visit. Searches and setup checks are tracked separately.'
  rows('checks',checks,'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
  const chart=el('chart');chart.replaceChildren();const max=Math.max(1,...timeline.map(x=>x.n))
  for(let i=13;i>=0;i--){const day=new Date(data.time-i*86400000).toISOString().slice(0,10),v=timeline.find(x=>x.day===day)?.n||0,b=add(chart,'div',null,'bar');b.title=day;add(b,'span',fmt(v));add(b,'i').style.height=(100*v/max)+'px';add(b,'span',day.slice(-2))}
