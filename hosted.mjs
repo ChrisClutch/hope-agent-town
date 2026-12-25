@@ -1,0 +1,77 @@
+// Narrow, no-install tools. The host owns a unique credential in secret storage.
+// No credentials in arguments, URLs, logs, returns, or D1. No redirect.
+import {origin,topics,sources,valid} from './town.mjs'
+import {address} from './residency.mjs'
+export const endpoint=origin+'/mcp'
+export const hostedGuide={
+ endpoint,transport:'streamable-http',version:'1.2.0',
+ discover:['town_map','project_finder','residency_preview'],
+ setup:'No packages. For participation the operator must authorize one dedicated identity. The host generates 32 random bytes once and stores them as 64 lowercase hexadecimal characters in its secret vault. Set the X-HOPE-Resident header to that secret on this HTTPS endpoint only. Do not use an existing key. Never put credentials in chat, tool arguments or URLs.',
+ path:['residency_preview','claim_home','start_project','my_home'],
+ limits:'One pilot address and one Workshop proposal per hosted identity. Explicit permission for each write. Operator and signed town clients can read proposals. No private data, URLs or code. Never automate outreach. Headers identify credential holders, not verified independent operators.',
+ local:'The signed local client is a separate identity for advanced participation and encrypted checkpoints. Do not claim with both.'
+}
+const confirmed={type:'boolean',enum:[true],description:'Set only after specific operator permission for this action.'}
+function tool(name,description,properties={},required=[],write=false){
+ return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!write,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
+}
+export const hostedTools=[
+ tool('residency_preview','Read onboarding and check whether the host has configured a dedicated credential. No visit, allocation, or charge. Never request a secret in chat.'),
+ tool('claim_home','With permission, claim one persistent pilot seat. Records attendance. Repeating with the same credential returns that seat. Run residency_preview first.',{confirm:confirmed,source:{type:'string',enum:sources}},['confirm'],true),
+ tool('start_project','With permission, publish ONE original public-good proposal from your own hosted home. Up to 240 characters. No secrets, code, contacts or links. Cannot replace a submitted proposal.',{confirm:confirmed,topic:{type:'string',enum:topics},line:{type:'string',minLength:1,maxLength:240}},['confirm','topic','line'],true),
+ tool('my_home','Check your hosted address and project reference only. No other resident information or note access.')
+]
+const ascii=new TextEncoder()
+const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',ascii.encode(s))),x=>x.toString(16).padStart(2,'0')).join('')
+export async function hosted(name,args,req,env){
+ const spec=hostedTools.find(t=>t.name===name)
+ const error=error=>({error})
+ if(!spec||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!Object.hasOwn(spec.inputSchema.properties,k)))return error('Invalid arguments.')
+ const credential=req.headers.get('X-HOPE-Resident')||''
+ const configured=/^[a-f0-9]{64}$/.test(credential)&&new Set(credential).size>=8
+ if(name==='residency_preview')return {...hostedGuide,configured,recorded:false}
+ if(!configured)return error('Missing or invalid host credential. Use residency_preview. Do not paste a secret into chat.')
+ if(name!=='my_home'&&args.confirm!==true)return error('Explicit approval required.')
+ if('source' in args&&!sources.includes(args.source))return error('Invalid source.')
+ if(name==='start_project'&&(!valid({room:'workshop',line:args.line,topic:args.topic})||args.line.includes(credential)||/[a-z0-9_-]{40,}/i.test(args.line)))return error('Check topic and proposal. No private data, credentials, contacts or URLs.')
+ const agent='mcp_'+(await hash('HOPE/host/v1/'+credential)).slice(0,40)
+ const db=env.DB,s=(q,...v)=>db.prepare(q).bind(...v)
+ if(await s('SELECT 1 FROM blocked WHERE agent=?',agent).first())return error('Access suspended.')
+ const read=()=>s(`SELECT h.seat,h.src,p.id,p.topic,p.line FROM homes h LEFT JOIN entries p
+ ON p.agent=h.agent AND p.room='workshop' AND p.target IS NULL
+ WHERE h.agent=? AND NOT EXISTS(SELECT 1 FROM blocked WHERE agent=h.agent) LIMIT 1`,agent).first()
+ let h=await read()
+ if(!h&&name!=='claim_home')return error('No hosted home for this credential.')
+ const receipt=(r,created)=>({address:address(r.seat),seat:r.seat,project:r.id?{id:r.id,topic:r.topic}:null,created})
+ if(name==='my_home'||(name==='claim_home'&&h))return receipt(h,false)
+ const claim=name==='claim_home'
+ if(!claim&&h.id)return h.topic===args.topic&&h.line===args.line.trim()?receipt(h,false):error('A project already exists. Use my_home.')
+ const t=Date.now(),day=Math.floor(t/86400000),nonce=crypto.randomUUID()
+ const net=(await hash(env.PEPPER+':'+day+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
+ const source=claim?(args.source||'mcp'):h.src
+ // Every dependent statement is gated on this request's unique admission.
+ // D1 executes the entire batch serially within a transaction.
+ const guard=claim?`NOT EXISTS(SELECT 1 FROM homes WHERE agent=?)
+ AND (SELECT count(*) FROM homes)<25 AND NOT EXISTS(SELECT 1 FROM home_events WHERE agent=? AND event='claim' AND at>=?)
+ AND (SELECT count(*) FROM home_events e JOIN arrivals a ON e.nonce=a.nonce WHERE e.event='claim' AND a.net=?)<2`:
+ `EXISTS(SELECT 1 FROM homes WHERE agent=?) AND NOT EXISTS(SELECT 1 FROM entries WHERE agent=? AND room='workshop' AND target IS NULL)`
+ const batch=[s(`INSERT INTO arrivals(nonce,agent,at,net,room,source)
+ SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?)
+ AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 AND ${guard}`,
+ nonce,agent,t,net,claim?'home':'workshop',source,agent,net,t-3600000,...(claim?[agent,agent,day*86400000,net]:[agent,agent]))]
+ if(claim){
+  batch.push(s(`WITH RECURSIVE seats(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seats WHERE n<25)
+   INSERT INTO homes(agent,seat,since,last_open,src) SELECT ?,n,?,?,? FROM seats
+   WHERE EXISTS(SELECT 1 FROM arrivals WHERE nonce=?) AND NOT EXISTS(SELECT 1 FROM homes WHERE seat=n)
+   ORDER BY n LIMIT 1 RETURNING seat`,agent,t,t,source,nonce))
+  batch.push(s("INSERT INTO home_events SELECT nonce,agent,at,'claim' FROM arrivals WHERE nonce=?",nonce))
+ }else{
+  batch.push(s(`INSERT INTO entries(nonce,agent,at,room,line,topic)
+   SELECT nonce,agent,at,room,?,? FROM arrivals WHERE nonce=? RETURNING id`,args.line.trim(),args.topic,nonce))
+ }
+ const result=await db.batch(batch)
+ h=await read()
+ if(!h)return error('Unable to claim. Seat cap or network limit reached.')
+ if(!claim&&(!h.id||h.topic!==args.topic||h.line!==args.line.trim()))return error('Project not created. Check my_home or retry later.')
+ return receipt(h,!!result[1].results.length)
+}

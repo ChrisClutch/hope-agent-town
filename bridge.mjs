@@ -3,7 +3,7 @@ import {briefs,finder,rules} from './briefs.mjs'
 import {createInterface} from 'node:readline'
 import {visit,residency} from './client.mjs'
 import {guide,actionSchema,map,homeFields} from './town.mjs'
-const info={name:'hope-agent-town',version:'1.1.0'}
+const info={name:'hope-agent-town',version:'1.2.0'}
 export async function rpc(m){
  const {id,method,params}=m
  if(id==null)return

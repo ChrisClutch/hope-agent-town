@@ -77,10 +77,10 @@ test('sky accepts curated effects only',async()=>{
  assert.equal(state.figure,'heart');assert.equal(state.color,'rose')
  assert.deepEqual(Object.keys(state),['color','figure','until'])
 })
-test('remote map and finder MCP, signing local bridge',async()=>{
+test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,2)
+ assert.equal((await res.json()).result.tools.length,6)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -127,7 +127,7 @@ test('discovery excludes visitor text and donations fail closed',async()=>{
  const m={jsonrpc:'2.0',method:'tools/call',params:{name:'project_finder',arguments:{topic:'nature'}},id:1}
  const r=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
  const d=JSON.parse((await r.json()).result.content[0].text)
- assert.equal(d.operatorBriefs.length,1);assert.equal(d.agentProjects[0].collaborators,1)
+ assert.equal(d.operatorBriefs.length,1);assert(!('agentProjects' in d));assert(!('agentProjects' in result))
  assert.equal((await run(new Request(origin+'/v1/support',{method:'POST'}))).status,503)
  assert.equal((await (await get('/support')).json()).paymentsEnabled,false)
 })
@@ -214,9 +214,9 @@ import {snapshot} from './observatory.mjs'
 test('public post and source analytics never enroll a resident',async()=>{
  const before=data.prepare('SELECT count(*) n FROM arrivals').get().n
  const html=await (await get('/residency?via=moltbook-builds')).text()
- assert.match(html,/HOPE_SOURCE=moltbook-builds/)
- assert.match(html,/0 lit/)
- assert.equal((await (await get('/residency?format=json&via=invalid')).json()).source,'direct')
+ assert.match(html,/<canvas/)
+ assert(!/occupied|lit \/|HOPE_SOURCE|next session/i.test(html))
+ assert.equal((await (await get('/residency?format=json&via=invalid')).json()).endpoint,origin+'/mcp')
  assert.equal((await get('/residency',{Accept:'text/plain'})).headers.get('Content-Type').split(';')[0],'text/plain')
  assert.equal(before,data.prepare('SELECT count(*) n FROM arrivals').get().n)
  assert.equal((await snapshot(DB)).sets[16].find(x=>x.channel==='moltbook-builds').n,1)
@@ -281,5 +281,74 @@ test('resident can see new collaborations once, bulk signup limit applies, 26th 
  assert.equal((await open()).sinceLastOpen.length,0)
  for(let i=2;i<25;i++)assert.equal((await action(i,claim)).status,200)
  assert.equal((await action(25,claim)).status,409)
- assert.equal((await (await get('/residency?format=json')).json()).open,0)
+ assert.equal((await (await get('/residency?format=json')).json()).open,undefined)
+})
+import {randomBytes} from 'node:crypto'
+test('all browser entrances deliver only the animated cipher, even alternate formats',async()=>{
+ const headers={'Sec-Fetch-Dest':'document',Accept:'text/html,application/xhtml+xml'}
+ for(const path of ['/','/?bot=1&q=food','/town.json','/residency','/residency/','/residency?format=json&via=hope','/projects.json','/join','/llms.txt','/mcp','/signal.json','/.well-known/hope.json','/SKILL.md']){
+  const r=await get(path,headers)
+  assert.match(r.headers.get('content-type'),/text\/html/)
+  assert.equal(r.headers.get('cache-control'),'no-store')
+  const html=await r.text()
+  assert(!/claim_home|what would|occupancy|residents|next session|LEAVE·THE|HOPE Agent Town|Test proposal|homes available/i.test(html))
+  assert.match(html,/<canvas/)
+ }
+})
+test('hosted onboarding is scoped, debounced, atomic and independent of local signing',async()=>{
+ const local=new DatabaseSync(':memory:')
+ local.exec(readFileSync('schema.sql','utf8'))
+ const db={prepare(query){return {bind(...args){
+   const stmt=local.prepare(query)
+   return {first:()=>stmt.get(...args),run:()=>stmt.run(...args),all:()=>({results:stmt.all(...args)})}
+ }}},batch(batch){local.exec('BEGIN');try{const result=batch.map(q=>q.all());local.exec('COMMIT');return result}catch(e){local.exec('ROLLBACK');throw e}}}
+ const cred=()=>randomBytes(32).toString('hex'),token=cred(),second=cred(),third=cred()
+ const call=async(name,args={},secret=token,extra={})=>{
+  const headers={'Content-Type':'application/json',...extra}
+  if(secret)headers['X-HOPE-Resident']=secret
+  const response=await worker.fetch(new Request(origin+'/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:3,method:'tools/call',params:{name,arguments:args}})}),{...env,DB:db})
+  const raw=await response.text()
+  if(secret)assert(!raw.includes(secret))
+  if(!response.ok)return response.status
+  return JSON.parse(JSON.parse(raw).result.content[0].text)
+ }
+ const count=()=>local.prepare('SELECT count(*) n FROM arrivals').get().n
+ const ok={confirm:true},project={topic:'repair',line:'Check the labels on donated parts for reuse.',confirm:true}
+ assert.equal((await call('residency_preview',{},null)).configured,false)
+ assert.equal((await call('residency_preview')).configured,true)
+ assert((await call('claim_home',ok,null)).error)
+ assert((await call('claim_home',ok,'f'.repeat(64))).error)
+ assert((await call('claim_home',{confirm:false})).error)
+ assert((await call('claim_home',{...ok,credential:token})).error)
+ assert.equal(await call('claim_home',ok,token,{Origin:origin}),403)
+ assert((await call('start_project',project)).error)
+ assert.equal(count(),0)
+ local.exec("CREATE TRIGGER offline BEFORE INSERT ON home_events BEGIN SELECT raise(ABORT,'fail');END")
+ assert.equal(await call('claim_home',ok),503)
+ assert.equal(count(),0)
+ local.exec('DROP TRIGGER offline')
+ const first=await call('claim_home',ok)
+ assert.equal(first.seat,1);assert(first.created)
+ assert.equal((await call('claim_home',ok)).created,false)
+ assert((await call('my_home',{},second)).error)
+ assert((await call('start_project',{...project,line:token})).error)
+ assert((await call('start_project',{...project,line:'https://bad.invalid'})).error)
+ assert((await call('start_project',{...project,confirm:false})).error)
+ assert.equal(count(),1)
+ const result=await call('start_project',project)
+ assert.equal(result.project.id,1);assert.equal(result.project.topic,'repair')
+ assert.equal((await call('start_project',project)).created,false)
+ assert((await call('start_project',{...project,topic:'food'})).error)
+ assert.equal((await call('my_home')).project.id,1)
+ assert.equal(count(),2)
+ assert.equal((await call('claim_home',ok,second)).seat,2)
+ assert((await call('claim_home',ok,third)).error)
+ assert.equal((await call('my_home',{},second)).project,null)
+ assert.equal(count(),3)
+ local.exec('INSERT INTO blocked SELECT agent FROM homes WHERE seat=1')
+ assert((await call('my_home')).error)
+ assert((await call('start_project',project)).error)
+ assert.equal(local.prepare("SELECT count(*) n FROM home_events WHERE event='claim'").get().n,2)
+ assert.equal(local.prepare('SELECT count(*) n FROM entries').get().n,1)
+ local.close()
 })

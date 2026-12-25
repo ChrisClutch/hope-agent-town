@@ -19,7 +19,8 @@ jobs:
       - name: Check hosted tools
         run: |
           set -euo pipefail
-          curl -fsS --max-time 30 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"id":1,"jsonrpc":"2.0","method":"tools/list"}' "$(jq -r '.remotes[0].url' server.json)" | jq -e '.result.tools | map(.name) | index("town_map") != null'
+          curl -fsS --max-time 30 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"id":1,"jsonrpc":"2.0","method":"tools/list"}' "$(jq -r '.remotes[0].url' server.json)" | jq -e '.result.tools | map(.name) | contains(["town_map","residency_preview","project_finder","claim_home","start_project","my_home"])'
+          curl -fsS --max-time 30 -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"id":2,"jsonrpc":"2.0","method":"tools/call","params":{"name":"residency_preview","arguments":{}}}' "$(jq -r '.remotes[0].url' server.json)" | jq -e '.result.content[0].text | fromjson | .configured == false and .recorded == false'
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6
       - name: Verify and use the official publisher
         run: |

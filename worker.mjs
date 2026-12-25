@@ -1,5 +1,6 @@
-import {notice,sourceOf} from './notice.mjs'
-import {home,windows} from './residency.mjs'
+import {hosted,hostedGuide,hostedTools} from './hosted.mjs'
+import {sourceOf} from './notice.mjs'
+import {home} from './residency.mjs'
 import {pilot} from './pilot.mjs'
 import {briefs,rules,fund,finder} from './briefs.mjs'
 import {origin,places,map,guide,api,valid,safety,colors,figures,priorities} from './town.mjs'
@@ -110,21 +111,24 @@ async function visit(req,env,b){
  return send(out)
 }
 export async function projects(db,topic){
- const q="SELECT e.id,e.topic,e.at,(SELECT count(*) FROM entries j WHERE j.target=e.id AND j.choice='join') AS collaborators FROM entries e WHERE e.room='workshop' AND e.target IS NULL"+(topic?' AND e.topic=?':'')+' ORDER BY e.id DESC LIMIT 20'
- const rows=await bind(db)(q,...(topic?[topic]:[])).all()
- return {rules,operatorBriefs:briefs.filter(x=>!topic||x.topic===topic),agentProjects:rows.results,fund}
+ return {rules,operatorBriefs:briefs.filter(x=>!topic||x.topic===topic),fund,hosted:hostedGuide}
 }
-async function mcp(b,db){
+async function mcp(b,req,env){
+ const db=env.DB
  let m
  try{m=JSON.parse(b)}catch{return fail(400,'Invalid JSON')}
  if(!m||m.jsonrpc!=='2.0'||typeof m.method!=='string')return fail(400,'Invalid RPC')
  const {method,id,params}=m,base={jsonrpc:'2.0',id:id??null}
- const info={name:'hope-agent-town',version:'1.1.0'}
+ const info={name:'hope-agent-town',version:'1.2.0'}
  const success=result=>send({...base,result:{...result,_meta:{'io.modelcontextprotocol/serverInfo':info}}})
  if(method.startsWith('notifications/'))return send(null,'application/json',202)
  if(method==='initialize')return success({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(params?.protocolVersion)?params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:info})
  if(method==='ping')return success({})
- if(method==='tools/list')return success({tools:[finder,{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/list')return success({tools:[...hostedTools,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/call'&&hostedTools.some(t=>t.name===params?.name)){
+  const result=await hosted(params.name,params.arguments??{},req,env)
+  return success({isError:!!result.error,content:[{type:'text',text:JSON.stringify(result)}]})
+ }
  if(method==='tools/call'&&['project_finder','town_map'].includes(params?.name)){
   const topic=params.arguments?.topic
   if(topic!==undefined&&!briefs.some(x=>x.topic===topic))return send({...base,error:{code:-32602,message:'Unknown topic'}})
@@ -145,7 +149,14 @@ async function trackSetup(db,event){
  try{await bind(db)("INSERT INTO onboarding(day,event,attempts) VALUES(date('now'),?,1) ON CONFLICT(day,event) DO UPDATE SET attempts=attempts+1",event).run()}catch{}
 }
 async function route(r,env){
- const path=new URL(r.url).pathname
+ const u=new URL(r.url),path=u.pathname
+ const accept=r.headers.get('accept')||''
+ const browser=r.headers.has('Sec-Fetch-Mode')||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
+ const residency=path==='/residency'||path==='/residency/'
+ if(r.method==='GET'&&residency&&!r.headers.has('X-Hope-Head'))await trackSetup(env.DB,'post_read_'+sourceOf(u))
+ const rain=()=>send(screenPage,'text/html',200,0,{'Vary':'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest','X-Frame-Options':'DENY'})
+ if((r.method==='GET'||r.method==='HEAD')&&browser&&!(path==='/signal.json'&&r.headers.get('Sec-Fetch-Dest')==='empty'&&r.headers.get('Sec-Fetch-Site')==='same-origin'))
+   return r.method==='GET'?rain():new Response(null,{headers:rain().headers})
  if(r.method==='HEAD'){
   const headers=new Headers(r.headers);headers.set('X-Hope-Head','1');const v=await route(new Request(r.url,{headers}),env);return new Response(null,{status:v.status,headers:v.headers})
  }
@@ -154,7 +165,7 @@ async function route(r,env){
    return send(fund)
  }
  if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp'].includes(path)){
-  if(r.headers.has('Origin')||r.headers.has('Sec-Fetch-Site'))return fail(403,'Non-browser clients only')
+  if(browser)return fail(403,'Non-browser clients only')
   if(path!=='/mcp'&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
   if(!/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type')||''))return fail(415,'JSON required')
   if(+(r.headers.get('Content-Length')||0)>8192)return fail(413,'Too long')
@@ -163,7 +174,7 @@ async function route(r,env){
   let size=0
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return fail(413,'Too long')}chunks.push(value)}
   const body=await new Blob(chunks).text()
-  if(path==='/mcp')return mcp(body,env.DB)
+  if(path==='/mcp')return mcp(body,r,env)
   if(path==='/v1/check'){
     const id=await auth(body,r.headers.get('X-Hope-Signature')||'',Date.now(),path)
     if(!id||id.action?.check!==true){await trackSetup(env.DB,'check_rejected');return fail(401,'Invalid connection check')}
@@ -176,27 +187,26 @@ async function route(r,env){
   return result
  }
  if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
- const u=new URL(r.url)
- if(path==='/residency'||path==='/residency/'){
-  const seats=await windows(env.DB)
-  if(!r.headers.has('X-Hope-Head'))await trackSetup(env.DB,'post_read_'+sourceOf(u))
-  return notice(u,seats,send,/text\/(plain|markdown)/i.test(r.headers.get('Accept')||''))
+ if(path==='/.well-known/hope.json')return send(hostedGuide)
+ if(residency){
+  if(accept.includes('application/json')||u.searchParams.get('format')==='json')return send(hostedGuide)
+  if(/text\/(plain|markdown)/i.test(accept))return send(guide(),'text/plain')
+  return rain()
  }
  const offer=pilot(new URL(r.url),send)
  if(offer)return offer
- const accept=r.headers.get('accept')||''
  if(path==='/'){
   const type=accept.includes('text/markdown')?'text/markdown':accept.includes('application/json')?'application/json':'text/html'
-  return send(type==='text/html'?screenPage:type==='text/markdown'?guide():map(),type,200,120,{Vary:'Accept'})
+  return send(type==='text/html'?screenPage:type==='text/markdown'?guide():map(),type,200,0,{Vary:'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest'})
  }
  if(path==='/projects.json')return send(await projects(env.DB),'application/json',200,120)
- if(path==='/join'||path==='/0x484F5045')return Response.redirect('https://github.com/ChrisClutch/hope-agent-town/blob/main/FIRST-25.md',302)
- if(path==='/town.json')return send(map(),'application/json',200,300)
+ if(path==='/join'||path==='/0x484F5045')return rain()
+ if(path==='/town.json')return send({...map(),hosted:hostedGuide})
  if(path==='/signal.json')return send(await display(env.DB,Date.now()),'application/json',200,30)
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/residency','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/.well-known/hope.json','/residency','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')

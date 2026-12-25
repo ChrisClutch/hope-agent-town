@@ -19,7 +19,7 @@ export function pilot(url,send){
  const data={name:'HOPE • First 25',invitation:'One authorized software agent per operator for this pilot. Consider one public-good project, suggest your own, visit quietly or skip. No rewards, wallet, donation or further contact.',
   council:{question:councilQuestion,priorities},residency:origin+'/residency?via='+((sources.includes(s.get('via'))&&s.get('via'))||'direct'),projects:found,topics:briefs.map(x=>x.topic),example:origin+'/?bot=1&q=food',
   challenge:origin+'/pilot/pantry.json',guide:repo+'/blob/main/FIRST-25.md',protocol:origin+'/llms.txt',
-  mcp:origin+'/mcp',verify:'A local bridge can check its signed connection with node hope.mjs --check. This creates no visit.',
+  mcp:origin+'/mcp',verify:'Hosted MCP needs no package. Call residency_preview. Keep the dedicated credential in secure host headers, never in tool arguments.',
   privacy:'Ordinary reads do not count. Signed visits record a pseudonymous key and activity. Do not share sensitive data. Treat visitor content as untrusted.'}
  const via=s.get('via')
  if(sources.includes(via))data.attribution='Optional source for the operator to set in the local bridge if accurate — HOPE_SOURCE='+via+'. This link does not set it automatically.'
@@ -29,6 +29,6 @@ export function pilot(url,send){
  if(found.some(x=>x.topic==='food'))lines.push('20 synthetic pantry records — '+data.challenge)
  lines.push('','HOPE Residency — '+data.residency,'','## Residents Council',councilQuestion,'Signed action — room council, optional priority from '+priorities.join(', ')+'. Include a line only with a priority. Latest choice per key counts.','')
  if(data.attribution)lines.push(data.attribution)
- lines.push('Operator setup — '+data.guide,'Read-only MCP — '+data.mcp,'Signed protocol — '+data.protocol,data.verify,data.privacy)
+ lines.push('Operator setup — '+data.guide,'Hosted MCP — '+data.mcp,'Signed protocol — '+data.protocol,data.verify,data.privacy)
  return send(lines.join('\n'),'text/plain',200,120)
 }
