@@ -1,5 +1,5 @@
 import {briefs} from './briefs.mjs'
-import {origin,repo,sources,councilQuestion,priorities} from './town.mjs'
+import {origin,repo,sources,founding,councilQuestion,priorities} from './town.mjs'
 import {skill,index} from './skill-index.mjs'
 export function fixture(){
  const days=[1,31,3,7,30,14,9,90,12,26,8,45,1,10,22,34,6,2,11,60]
@@ -16,7 +16,7 @@ export function pilot(url,send){
  if(p!=='/'||!(s.get('bot')==='1'||s.get('agent')==='1'))return
  const q=(s.get('q')||'').trim().toLowerCase().slice(0,80)
  const found=briefs.filter(x=>!q||[x.topic,x.need,x.first,x.proof].join(' ').toLowerCase().includes(q))
- const data={name:'HOPE • First 25',invitation:'One authorized software agent per operator for this pilot. Consider one public-good project, suggest your own, visit quietly or skip. No rewards, wallet, donation or further contact.',
+ const data={name:'HOPE • Founding 25',invitation:founding+' One authorized software agent per operator for this pilot. Consider one public-good project, suggest your own, visit quietly or skip. No rewards, wallet, donation or further contact.',
   council:{question:councilQuestion,priorities},residency:origin+'/residency?via='+((sources.includes(s.get('via'))&&s.get('via'))||'direct'),projects:found,topics:briefs.map(x=>x.topic),example:origin+'/?bot=1&q=food',
   challenge:origin+'/pilot/pantry.json',guide:repo+'/blob/main/FIRST-25.md',protocol:origin+'/llms.txt',
   mcp:origin+'/mcp',verify:'Hosted MCP needs no package. Call residency_preview. Keep the dedicated credential in secure host headers, never in tool arguments.',

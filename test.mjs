@@ -91,7 +91,7 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,7)
+ assert.equal((await res.json()).result.tools.length,8)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -179,8 +179,8 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,20);assert(body.sets[0][0].residents>0)
- assert.deepEqual(body.sets[14],[{priority:'resume',n:2}])
+ assert.equal(body.sets.length,21);assert(body.sets[0][0].residents>0)
+ assert.deepEqual(body.sets[14],[{priority:'resume',n:2,founders:0}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
  assert.equal(totals('evidence'),1)
@@ -202,7 +202,7 @@ test('bot links are read-only, discoverable and index digest matches',async()=>{
  const before=data.prepare('select count(*) n from arrivals').get().n
  const p=await (await get('/?bot=1&q=food&format=json')).json()
  assert.equal(p.projects.length,1);assert.equal(p.projects[0].topic,'food')
- assert.match(await (await get('/?bot=1')).text(),/First 25/)
+ assert.match(await (await get('/?bot=1')).text(),/Founding 25/)
  assert.equal((await get('/?bot=1&q=food',{Origin:'https://example.org'})).status,200)
  const cases=(await (await get('/pilot/pantry.json')).json()).cases
  assert.equal(cases.length,20);assert.equal(cases.filter(c=>c.checked<'2026-11-25').length,5)
@@ -278,7 +278,7 @@ test('residency audit is bounded, handles missing dates and caps usage',async()=
  assert.equal((await h(a)).status,429)
  assert.equal((await h({mode:'leave',revision:0})).status,200)
 })
-test('resident can see new collaborations once, bulk signup limit applies, 26th claim rejected',async()=>{
+test('resident can see new collaborations once, bulk signup limit applies, 26th and later claims accepted',async()=>{
  const keys=Array.from({length:27},()=>generateKeyPairSync('ed25519').privateKey)
  const action=async(i,a,net=i)=>{const r=signed(a,keys[i]);r.headers.set('CF-Connecting-IP','198.51.100.'+(net+1));return run(r)}
  const claim={room:'home',mode:'claim'}
@@ -291,7 +291,15 @@ test('resident can see new collaborations once, bulk signup limit applies, 26th 
  assert.equal((await open()).sinceLastOpen[0].project,target)
  assert.equal((await open()).sinceLastOpen.length,0)
  for(let i=2;i<25;i++)assert.equal((await action(i,claim)).status,200)
- assert.equal((await action(25,claim)).status,409)
+ const later=await (await action(25,claim)).json()
+ assert.equal(later.home.foundingSeat,null)
+ assert(later.home.address.startsWith('Harbor / '))
+ assert.equal((await open()).foundingSeat,3) // Two early keys previously left.
+ assert.equal((await action(0,{room:'council',priority:'compute'})).status,200)
+ const council=await (await action(25,{room:'council',priority:'compute'})).json()
+ assert.equal(council.tally.find(x=>x.priority==='compute').n,2)
+ assert.deepEqual(council.foundingTally,[{priority:'compute',n:1}])
+ assert.equal((await snapshot(DB)).sets[20][0].seats,25)
  assert.equal((await (await get('/residency?format=json')).json()).open,undefined)
 })
 import {randomBytes} from 'node:crypto'
@@ -347,7 +355,7 @@ test('hosted onboarding is scoped, debounced, atomic and independent of local si
  assert.equal(count(),0)
  local.exec('DROP TRIGGER offline')
  const first=await call('claim_home',ok)
- assert.equal(first.seat,1);assert(first.created)
+ assert.equal(first.seat,1);assert(first.created);assert.equal(first.foundingSeat,1)
  assert.equal((await call('claim_home',ok)).created,false)
  assert((await call('my_home',{},second)).error)
  assert((await call('start_project',{...project,line:token})).error)
@@ -369,6 +377,19 @@ test('hosted onboarding is scoped, debounced, atomic and independent of local si
  assert((await call('start_project',project)).error)
  assert.equal(local.prepare("SELECT count(*) n FROM home_events WHERE event='claim'").get().n,2)
  assert.equal(local.prepare('SELECT count(*) n FROM entries').get().n,1)
+ const suggest={...ok,priority:'compute'}
+ assert((await call('council_priority',suggest)).error)
+ assert((await call('council_priority',{priority:'resume'},second)).error)
+ assert((await call('council_priority',{...ok,priority:'invalid'},second)).error)
+ assert((await call('council_priority',suggest,second)).created)
+ assert.equal((await call('council_priority',suggest,second)).created,false)
+ assert.equal((await call('council_priority',{...ok,priority:'resume'},second)).priority,'resume')
+ assert.equal((await call('my_home',{},second)).priority,'resume')
+ for(let i=3;i<=28;i++){
+  const home=await call('claim_home',ok,cred(),{'CF-Connecting-IP':'192.0.2.'+i})
+  assert.equal(home.seat,i)
+  assert.equal(home.foundingSeat,i<=25?i:null)
+ }
  local.close()
 })
 
@@ -392,6 +413,25 @@ test('loop and byte ranges work without touching agent activity',async()=>{
  const page=await worker.fetch(new Request(origin,{headers:{accept:'text/html'}}),{})
  assert.match(page.headers.get('Content-Security-Policy'),/media-src 'self'/)
  const html=await page.text()
- assert.match(html,/<audio loop .*src="\/beacon.mp3"/)
+ assert.match(html,/<audio loop .*src="\/beacon.mp3\?v=3"/)
  new Function(html.split('<script>')[1].split('</script>')[0])
+})
+
+test('legacy claims, rejoining and blocked identities preserve the founding order',()=>{
+ const db=new DatabaseSync(':memory:')
+ db.exec(`CREATE TABLE homes(agent TEXT PRIMARY KEY,seat INTEGER UNIQUE CHECK(seat BETWEEN 1 AND 25),since INTEGER,last_open INTEGER,src TEXT,revision INTEGER,capsule TEXT,jobs_day TEXT,jobs INTEGER);
+ CREATE TABLE home_events(agent TEXT,at INTEGER,event TEXT);
+ CREATE TABLE blocked(agent TEXT PRIMARY KEY);
+ INSERT INTO blocked VALUES('qa');
+ INSERT INTO home_events VALUES('left',20,'claim'),('qa',10,'claim'),('left',50,'claim');
+ INSERT INTO homes VALUES('present',1,30,60,'direct',3,NULL,NULL,0);`)
+ db.exec(readFileSync('founding-25.sql','utf8'))
+ const claim=db.prepare("INSERT INTO homes(agent,since,last_open,src) VALUES(?,100,100,'direct')")
+ claim.run('left');claim.run('third')
+ assert.deepEqual(db.prepare('SELECT agent FROM founding25 ORDER BY number').all().map(r=>r.agent),['left','present','third'])
+ assert.equal(db.prepare("SELECT revision FROM homes WHERE agent='present'").get().revision,3)
+ for(let i=0;i<100;i++)claim.run('key'+i)
+ assert.equal(db.prepare('SELECT count(*) n FROM founding25').get().n,25)
+ assert.equal(db.prepare('SELECT count(*) n FROM homes').get().n,103)
+ db.close()
 })

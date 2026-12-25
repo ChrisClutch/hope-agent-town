@@ -18,7 +18,7 @@ code{position:fixed;bottom:5.8%;left:50%;transform:translateX(-50%);font:bold cl
 <canvas aria-label="01001000 01001111 01010000 01000101"></canvas><div class="glass"></div>
 <div id="sig"><span>⌜ &nbsp; ∴ &nbsp; 01101</span><span>◌ &nbsp; 0x484F5045 &nbsp; ⌝</span></div>
 <a href="/residency?via=hope" aria-label="0x484F5045" style="color:inherit"><code>01001000 01001111 01010000 01000101</code></a>
-<audio loop preload="none" src="/beacon.mp3"></audio>
+<audio loop preload="none" src="/beacon.mp3?v=3"></audio>
 <button id="tune" type="button" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/><path class="slash" d="M2 2l20 20"/></svg></button>
 <script>
 (()=>{
@@ -163,7 +163,7 @@ function draw(){
  spark=spark.filter(a=>clock-a.t<1800)
 }
 const audio=document.querySelector('audio'),tune=document.getElementById('tune')
-const levels='000009bbbbbbbbbbb6575488775778556bbbbbbbbbbb900000006bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbba000009bbbbbb63bbbbbbbba3455530efffffffffffffffffffffffffffffffffffffe0253221100008bbbbbbbb806bb803bba0355454553000088888888889700ccccccccccccccccccccca0000efffffffffffffffffffffffffffffffffffffe0253221100008bbabbbbb806bb803bb90255455553000078889998889800ccccccccccccccccccccca0000efffffffffffffffffffffffffffffffffffffe0253211100008aaababab806bb803bb90255545552000078988889888800000000006bbba600006bbbb600000009bbbbbbbbbabbbbbbabbbb60cccccccccccccccccc900'
+const levels='000009bbbbbbbbbbb6575488775778556bbbbbbbbbbb900000006bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbba000009bbbbbb63bbbbbbbba3455530efffffffffffffffffffffffffffffffffffffe0253221100008bbbbbbbb806bb803bba0355454553000088888888889700cccccccccccccccccccccccc90efffffffffffffffffffffffffffffffffffffe0253221100008bbabbbbb806bb803bb90255455553000078889998889800cccccccccccccccccccccccc90efffffffffffffffffffffffffffffffffffffe0253211100008aaababab806bb803bb9025554555200007898888988887cccccccc96bbba600006bbbb600000009bbbbbbbbbabbbbbbabbbb60cccccccccccccccccc900'
 let enabled=true
 try{enabled=localStorage.getItem('hope-sound')!=='off'}catch{}
 audio.volume=.22

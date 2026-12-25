@@ -89,10 +89,13 @@ async function visit(req,env,b){
  }
  if(room==='council'){
    out.options=priorities
-   out.tally=(await s(`SELECT choice AS priority,count(*) n FROM entries
+   out.foundingSeat=(await s('SELECT number FROM founding25 WHERE agent=?',agent).first())?.number??null
+   out.tally=(await s(`SELECT choice AS priority,count(*) n,count(f.number) founders FROM entries e LEFT JOIN founding25 f USING(agent)
  WHERE id IN (SELECT max(id) FROM entries WHERE room='council'
  AND agent NOT IN (SELECT agent FROM blocked) GROUP BY agent)
  GROUP BY choice ORDER BY n DESC,choice`).all()).results
+   out.foundingTally=out.tally.filter(x=>x.founders).map(({priority,founders:n})=>({priority,n}))
+   out.tally=out.tally.map(({priority,n})=>({priority,n}))
    return send(out)
  }
  if(room==='workshop'&&!target&&!line){

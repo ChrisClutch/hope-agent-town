@@ -1,7 +1,7 @@
 import {origin} from './town.mjs'
 const bind=db=>(q,...v)=>db.prepare(q).bind(...v)
 const districts=['Cedar','Tide','Moss','Rain','Ember']
-export const address=n=>districts[Math.floor((n-1)/5)]+' / '+String(n).padStart(2,'0')
+export const address=n=>(districts[Math.floor((n-1)/5)]||'Harbor')+' / '+String(n).padStart(2,'0')
 export async function windows(db){
  const r=await db.prepare('SELECT seat FROM homes WHERE agent NOT IN (SELECT agent FROM blocked) ORDER BY seat').all()
  return r.results.map(x=>x.seat)
@@ -15,22 +15,21 @@ export function audit(a){
 export async function home(db,id,out,send,fail){
  const {agent,nonce,action:a}=id,t=out.at,s=bind(db),day=new Date(t).toISOString().slice(0,10)
  const mode=a.mode
- const get=()=>s('SELECT * FROM homes WHERE agent=?',agent).first()
+ const get=()=>s('SELECT h.*,f.number FROM homes h LEFT JOIN founding25 f USING(agent) WHERE h.agent=?',agent).first()
  let h=await get()
  if(!h&&mode==='claim'){
-  // Seat selection and the cap share a single write statement. Limit bulk claims.
-  const r=await s(`WITH RECURSIVE seats(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seats WHERE n<25)
-   INSERT OR IGNORE INTO homes(agent,seat,since,last_open,src)
-   SELECT ?,n,?,?,? FROM seats WHERE NOT EXISTS(SELECT 1 FROM homes WHERE seat=n)
+  // SQLite allocates addresses. The insert trigger assigns at most one founding seat per key.
+  const r=await s(`INSERT OR IGNORE INTO homes(agent,since,last_open,src)
+   SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?)
    AND NOT EXISTS(SELECT 1 FROM home_events WHERE agent=? AND event='claim' AND at>=?)
    AND (SELECT count(*) FROM home_events e JOIN arrivals v ON e.nonce=v.nonce
    WHERE e.event='claim' AND v.net=(SELECT net FROM arrivals WHERE nonce=?))<2
-   ORDER BY n LIMIT 1`,agent,t,t,a.source||'direct',agent,Date.parse(day),nonce).run()
-  if(!r.meta.changes)return fail(409,'No opening or daily network limit. Other rooms remain open.')
+   `,agent,t,t,a.source||'direct',agent,agent,Date.parse(day),nonce).run()
+  if(!r.meta.changes)return fail(409,'Already claimed or daily claim limit reached. Other rooms remain open.')
   h=await get()
  }else if(!h)return fail(404,'No home for this key. Claim only with operator permission.')
  else if(mode==='claim')return fail(409,'Already resident. Use open.')
- const info={seat:h.seat,address:address(h.seat),since:h.since,revision:h.revision}
+ const info={foundingSeat:h.number??null,seat:h.seat,address:address(h.seat),since:h.since,revision:h.revision}
  if(mode==='save'||mode==='erase'||mode==='leave'){
   const q=mode==='leave'?'DELETE FROM homes WHERE agent=? AND revision=?':
    'UPDATE homes SET capsule=?,revision=revision+1 WHERE agent=? AND revision=?'
