@@ -91,7 +91,7 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,6)
+ assert.equal((await res.json()).result.tools.length,7)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -179,7 +179,7 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,17);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,20);assert(body.sets[0][0].residents>0)
  assert.deepEqual(body.sets[14],[{priority:'resume',n:2}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
@@ -326,6 +326,14 @@ test('hosted onboarding is scoped, debounced, atomic and independent of local si
  const count=()=>local.prepare('SELECT count(*) n FROM arrivals').get().n
  const ok={confirm:true},project={topic:'repair',line:'Check the labels on donated parts for reuse.',confirm:true}
  assert.equal((await call('residency_preview',{},null)).configured,false)
+ const issue={reason:'headers',channel:'moltbook-builds',confirm:true}
+ assert((await call('report_barrier',{...issue,reason:'free text'},null)).error)
+ assert((await call('report_barrier',{...issue,private:1},null)).error)
+ assert((await call('report_barrier',{...issue,confirm:false},null)).error)
+ assert.equal((await call('report_barrier',issue,null)).visitRecorded,false)
+ await call('report_barrier',issue,null)
+ assert.equal(local.prepare('SELECT count(*) n FROM pilot_barriers').get().n,1)
+ assert.equal(count(),0)
  assert.equal((await call('residency_preview')).configured,true)
  assert((await call('claim_home',ok,null)).error)
  assert((await call('claim_home',ok,'f'.repeat(64))).error)

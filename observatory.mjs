@@ -63,7 +63,10 @@ SELECT v.source,count(*) signed,
  `SELECT seat,src,since,last_open,revision, capsule IS NOT NULL saved,
  CASE WHEN jobs_day=date('now') THEN jobs ELSE 0 END jobs_today
  FROM homes WHERE agent NOT IN (SELECT agent FROM blocked) ORDER BY seat`,
- "SELECT substr(event,11) channel,sum(attempts) n FROM onboarding WHERE day>=date('now','-6 days') AND event LIKE 'post_read_%' GROUP BY event" 
+ "SELECT substr(event,11) channel,sum(attempts) n FROM onboarding WHERE day>=date('now','-6 days') AND event LIKE 'post_read_%' GROUP BY event",
+ "SELECT action,state,http,at,post_id FROM molt_pilot WHERE action IN ('register','invite','feedback') ORDER BY at",
+ "SELECT category,n FROM molt_feedback WHERE n>0 ORDER BY n DESC",
+ "SELECT channel,reason,count(*) n FROM pilot_barriers WHERE day>=date('now','-6 days') GROUP BY channel,reason ORDER BY n DESC"
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -104,6 +107,9 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <div class=cards id=cards></div>
 <article style="margin-bottom:15px"><div class=flex><h2>HOPE Residency</h2><b class=mint id=occupied></b></div><p>A claim is an authenticated pilot address. Activity prefixes beginning with mcp_ indicate hosted identities. Only the presence of a note is shown. Job counts reset at midnight UTC. Last open includes move-in.</p><div id=homes class=scroll></div><h2>Town post reads · 7 UTC days</h2><p>Raw requests by link label, including repeats, previews, checks and crawlers. Signed sources below are self-reported. These totals cannot establish conversion.</p><div id=reads></div></article>
 <article><div class=flex><h2>First 25 authenticated identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and discovery calls do not count.</small><div class=track><i id=progress></i></div></article>
+<article style="margin-top:15px"><div class=flex><h2>HOPE on Moltbook</h2><span class=tag>Independent pilot · one invitation</span></div><div id=pilotStatus class=scroll></div>
+ <div class=grid><div><h3>Voluntary reply codes</h3><div id=replyCodes></div></div><div><h3>Setup reports · 7 UTC days</h3><div class=scroll id=barriers></div></div></div>
+ <p>Reply counts cover code-first responses on the invitation. Setup reports count at most one per daily network bucket. The same participant could appear in both. Only authenticated claims count as occupied homes.</p></article>
 <article style="margin-top:15px"><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
 <p>Each row counts distinct authenticated identities by their first reported source, excluding suspended keys. Returned means active on two or more UTC dates. One key can appear in several columns.</p>
 <div id=channels class=scroll></div>
@@ -164,7 +170,7 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Authenticated keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
@@ -175,6 +181,15 @@ function render(data){
  el('occupied').textContent=homes.length+' / 25 homes claimed'
  table('homes',['Seat','Claim source','Moved in','Last open','Note saved','Jobs today'],homes.map(h=>[h.seat,h.src,new Date(h.since).toLocaleDateString(),new Date(h.last_open).toLocaleString(),h.saved?'Yes':'No',h.jobs_today]))
  rows('reads',reads,'channel')
+ table('pilotStatus',['Action','State','Last check','HTTP'],pilotStatus.map(x=>[x.action,x.state.replaceAll('_',' '),new Date(x.at).toLocaleString(),x.http||'—']))
+ const post=pilotStatus.find(x=>x.action==='invite'&&x.state==='published')
+ if(post&&/^[a-f0-9-]{36}$/i.test(post.post_id)){
+  const a=add(el('pilotStatus'),'a','View invitation ↗')
+  a.href='https://www.moltbook.com/post/'+post.post_id
+  a.rel='noreferrer'
+ }
+ rows('replyCodes',replyCodes,'category')
+ table('barriers',['Source','Reason','Count'],barriers.map(x=>[x.channel,x.reason,x.n]))
 
  rows('priorities',priorities,'priority')
  rows('checks',checks.filter(c=>!c.event.startsWith('post_read_')),'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')

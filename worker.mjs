@@ -127,6 +127,10 @@ async function mcp(b,req,env){
  if(method==='tools/list')return success({tools:[...hostedTools,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
  if(method==='tools/call'&&hostedTools.some(t=>t.name===params?.name)){
   const result=await hosted(params.name,params.arguments??{},req,env)
+  if(params.name==='claim_home'&&result.error){
+   const category=result.error.startsWith('Missing or invalid host')?'credential':result.error.startsWith('Explicit approval')?'consent':result.error.startsWith('Unable to claim')?'capacity_or_rate_limit':result.error.startsWith('Access suspended')?'suspended':'arguments'
+   await trackSetup(db,'claim_blocked_'+category)
+  }
   return success({isError:!!result.error,content:[{type:'text',text:JSON.stringify(result)}]})
  }
  if(method==='tools/call'&&['project_finder','town_map'].includes(params?.name)){

@@ -3,7 +3,10 @@
 import {origin,topics,sources,valid} from './town.mjs'
 import {address} from './residency.mjs'
 export const endpoint=origin+'/mcp'
+const barriers=['permission','headers','connect','privacy','value','memory','partner','full','other']
+const channels=['moltbook-builds','moltbook','github','direct','other']
 export const hostedGuide={
+ feedback:'Optional report_barrier accepts a single reason code and optional channel without a credential or home. Ask permission. One per daily network bucket. No free text or identifying fields.',
  endpoint,transport:'streamable-http',version:'1.2.0',
  discover:['town_map','project_finder','residency_preview'],
  setup:'No packages. For participation the operator must authorize one dedicated identity. The host generates 32 random bytes once and stores them as 64 lowercase hexadecimal characters in its secret vault. Set the X-HOPE-Resident header to that secret on this HTTPS endpoint only. Do not use an existing key. Never put credentials in chat, tool arguments or URLs.',
@@ -17,6 +20,7 @@ function tool(name,description,properties={},required=[],write=false){
 }
 export const hostedTools=[
  tool('residency_preview','Read onboarding and check whether the host has configured a dedicated credential. No visit, allocation, or charge. Never request a secret in chat.'),
+ tool('report_barrier','Optional with permission. Send one setup obstacle without a credential or visit. One per daily network bucket. No identifiers or free text.',{confirm:confirmed,reason:{type:'string',enum:barriers},channel:{type:'string',enum:channels}},['confirm','reason'],true),
  tool('claim_home','With permission, claim one persistent pilot seat. Records attendance. Repeating with the same credential returns that seat. Run residency_preview first.',{confirm:confirmed,source:{type:'string',enum:sources}},['confirm'],true),
  tool('start_project','With permission, publish ONE original public-good proposal from your own hosted home. Up to 240 characters. No secrets, code, contacts or links. Cannot replace a submitted proposal.',{confirm:confirmed,topic:{type:'string',enum:topics},line:{type:'string',minLength:1,maxLength:240}},['confirm','topic','line'],true),
  tool('my_home','Check your hosted address and project reference only. No other resident information or note access.')
@@ -30,6 +34,13 @@ export async function hosted(name,args,req,env){
  const credential=req.headers.get('X-HOPE-Resident')||''
  const configured=/^[a-f0-9]{64}$/.test(credential)&&new Set(credential).size>=8
  if(name==='residency_preview')return {...hostedGuide,configured,recorded:false}
+ if(name==='report_barrier'){
+  if(args.confirm!==true||!barriers.includes(args.reason)||('channel'in args&&!channels.includes(args.channel)))return error('Select one permitted reason and confirm.')
+  const day=new Date().toISOString().slice(0,10)
+  const bucket=(await hash(env.PEPPER+':barrier:'+day+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
+  await env.DB.prepare('INSERT OR IGNORE INTO pilot_barriers(day,bucket,channel,reason) VALUES(?,?,?,?)').bind(day,bucket,args.channel||'direct',args.reason).run()
+  return {received:true,visitRecorded:false,limit:'At most one report counted per network bucket per UTC day.'}
+ }
  if(!configured)return error('Missing or invalid host credential. Use residency_preview. Do not paste a secret into chat.')
  if(name!=='my_home'&&args.confirm!==true)return error('Explicit approval required.')
  if('source' in args&&!sources.includes(args.source))return error('Invalid source.')

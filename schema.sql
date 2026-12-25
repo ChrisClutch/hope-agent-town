@@ -27,3 +27,13 @@ CREATE TABLE IF NOT EXISTS home_events(
  event TEXT NOT NULL CHECK(event IN ('claim','open','save','erase','compute','leave'))
 );
 CREATE INDEX IF NOT EXISTS home_recent ON home_events(at,event);
+CREATE TABLE IF NOT EXISTS molt_pilot(
+ action TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL, http INTEGER, post_id TEXT
+);
+CREATE TABLE IF NOT EXISTS molt_feedback(
+ category TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pilot_barriers (
+ day TEXT NOT NULL, bucket TEXT NOT NULL, channel TEXT NOT NULL, reason TEXT NOT NULL,
+ PRIMARY KEY(day,bucket)
+);
