@@ -77,11 +77,11 @@ test('sky accepts curated effects only',async()=>{
  assert.equal(state.figure,'heart');assert.equal(state.color,'rose')
  assert.deepEqual(Object.keys(state),['color','figure','until'])
 })
-test('map-only remote MCP, signing local bridge',async()=>{
+test('remote map and finder MCP, signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,1)
- assert.equal((await rpc(m)).result.tools.length,2)
+ assert.equal((await res.json()).result.tools.length,2)
+ assert.equal((await rpc(m)).result.tools.length,3)
 })
 test('abuse controls',async()=>{
  for(let i=0;i<24;i++)await ok(9,{room:'lookout'})
@@ -100,4 +100,58 @@ test('the local model can skip the whole visit or stop after arriving',async()=>
  assert.equal(calls,1)
  assert.equal(await wander('test',async()=>({room:'library',line:'A line'}),send),'contributed in library')
  assert.equal(calls,3)
+})
+test('incubator attribution, team restrictions and founder exclusion',async()=>{
+ const w={room:'workshop'}
+ const {id}=await ok(6,{...w,topic:'nature',line:'Test proposal.'})
+ const action={...w,target:id,line:'Test'}
+ assert.equal((await act(6,{...action,stage:'join'})).status,409)
+ assert.equal((await act(7,{...action,stage:'progress'})).status,409)
+ assert.equal((await act(8,{...action,stage:'review'})).status,409)
+ await ok(7,{...action,stage:'join'})
+ await ok(7,{...action,stage:'progress'})
+ const proof=await ok(6,{...action,stage:'evidence'})
+ assert.equal((await act(7,{...action,stage:'review'})).status,409)
+ assert.equal((await act(6,{...action,stage:'review'})).status,409)
+ assert.equal((await act(7,{room:'hall',target:proof.id})).status,409)
+ await ok(8,{...action,stage:'review'})
+ assert.equal((await act(8,{...action,stage:'join'})).status,409)
+ assert.equal((await ok(7,{...w,target:id})).untrusted.events.length,4)
+})
+test('discovery excludes visitor text and donations fail closed',async()=>{
+ const result=await (await get('/projects.json')).json()
+ assert.equal(result.operatorBriefs.length,6)
+ assert(!JSON.stringify(result).includes('Test proposal.'))
+ const m={jsonrpc:'2.0',method:'tools/call',params:{name:'project_finder',arguments:{topic:'nature'}},id:1}
+ const r=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
+ const d=JSON.parse((await r.json()).result.content[0].text)
+ assert.equal(d.operatorBriefs.length,1);assert.equal(d.agentProjects[0].collaborators,1)
+ assert.equal((await run(new Request(origin+'/v1/support',{method:'POST'}))).status,503)
+ assert.equal((await (await get('/support')).json()).paymentsEnabled,false)
+})
+import admin from './observatory.mjs'
+import {sign} from 'node:crypto'
+test('dashboard fails closed and requires signed owner tokens before any data',async()=>{
+ const config={...env,OWNER:'owner@example.invalid',AUD:'test-aud',ISSUER:'https://example.invalid'}
+ const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048})
+ const jwk={...publicKey.export({format:'jwk'}),kid:'local'}
+ const segment=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
+ const make=(url='/snapshot',fields={})=>{
+ const s=segment({alg:'RS256',kid:'local'})+'.'+segment({aud:[config.AUD],iss:config.ISSUER,email:config.OWNER,exp:Date.now()/1000+100,...fields})
+ return new Request('https://admin.invalid'+url,{headers:{'Cf-Access-Jwt-Assertion':s+'.'+sign('sha256',Buffer.from(s),privateKey).toString('base64url')}})
+ }
+ const original=globalThis.fetch
+ globalThis.fetch=async()=>Response.json({keys:[jwk]})
+ try{
+ for(const q of [new Request('https://admin.invalid'),make('/',{aud:['other']}),make('/',{email:'other'}),make('/',{exp:0}),make('/',{iss:'test'})])assert.equal((await admin.fetch(q,config)).status,403)
+ const page=await (await admin.fetch(make('/'),config)).text()
+ assert.match(page,/Private · Read only/)
+ new Function(page.split('<script>')[1].split('</script>')[0])
+ const r=await admin.fetch(make(),config)
+ assert.equal(r.status,200)
+ const body=await r.json()
+ assert.equal(body.sets.length,11);assert(body.sets[0][0].residents>0)
+ assert(!JSON.stringify(body).includes('"net":'))
+ assert(!JSON.stringify(body).includes('"nonce":'))
+ }finally{globalThis.fetch=original}
 })

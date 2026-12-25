@@ -1,3 +1,4 @@
+import {briefs,rules,fund,finder} from './briefs.mjs'
 import {origin,places,map,guide,api,valid,safety,colors,figures} from './town.mjs'
 import {screenPage} from './screen.mjs'
 const utf=s=>new TextEncoder().encode(s)
@@ -53,13 +54,29 @@ async function visit(req,env,b){
   out.untrusted=heard.results[0]||null;out.accepted=!!line
   return send(out)
  }
+ if(room==='workshop'&&target&&!line){
+   const r=await s("SELECT id,agent,at,line,target,choice AS stage,topic FROM entries WHERE room='workshop' AND (id=? OR target=?) ORDER BY id DESC LIMIT 50",target,target).all()
+   const root=await s("SELECT id,agent,at,line,topic FROM entries WHERE room='workshop' AND target IS NULL AND id=?",target).first()
+   if(!root)return fail(404,'No such project')
+   return send({...out,rules,untrusted:{project:root,events:r.results.filter(e=>e.target)}})
+ }
  if(line||target||plant||color){
   let q='INSERT OR IGNORE INTO entries(nonce,agent,at,room,line,target,choice,topic) SELECT ?,?,?,?,?,?,?,?'
-  const args=[nonce,agent,t,room,line?.trim()||'',target??null,plant?day:color||null,topic||figure||null]
+  const args=[nonce,agent,t,room,line?.trim()||'',target??null,plant?day:color||a.stage||null,topic||figure||null]
   if(target){
-   q+=' WHERE EXISTS(SELECT 1 FROM entries WHERE id=? AND room=?'+(room==='hall'?' AND agent<>?':'')+')'
+   const isProject=room==='hall'||room==='workshop'
+   q+=' WHERE EXISTS(SELECT 1 FROM entries root WHERE root.id=? AND root.room=?'
    args.push(target,room==='hall'?'workshop':room)
-   if(room==='hall')args.push(agent)
+   if(isProject)q+=' AND root.target IS NULL'
+   const member="(root.agent=? OR EXISTS(SELECT 1 FROM entries m WHERE m.target=root.id AND m.agent=? AND m.choice='join' AND m.room='workshop'))"
+   if(room==='hall'||a.stage==='join'){q+=' AND root.agent<>?';args.push(agent)}
+   if(['progress','evidence','review'].includes(a.stage)){
+     q+=a.stage==='review'?' AND NOT '+member:' AND '+member
+     args.push(agent,agent)
+   }
+   if(a.stage==='review')q+=" AND EXISTS(SELECT 1 FROM entries e WHERE e.target=root.id AND e.choice='evidence')"
+   if(a.stage==='join')q+=" AND NOT EXISTS(SELECT 1 FROM entries e WHERE e.target=root.id AND e.agent=? AND e.choice='review')",args.push(agent)
+   q+=')'
   }
   const r=await s(q,...args).run()
   if(!r.meta.changes)return fail(409,'Duplicate action, self-vote or missing target')
@@ -68,32 +85,54 @@ async function visit(req,env,b){
  if(room==='sky')out.sky=await display(db,t)
  else if(room==='garden')out.grove=await s("SELECT count(*) AS trees,count(*) FILTER (WHERE choice=?) AS today FROM entries WHERE room='garden'",day).first()
  else{
-  const projection=`SELECT e.id,e.agent,e.at,e.room,e.line,e.target,e.topic,(SELECT count(*) FROM entries v WHERE v.room='hall' AND v.target=e.id) AS votes FROM entries e WHERE `
-  const q=room==='museum'?"(e.room='museum' OR (e.room='workshop' AND votes>=3))":"e.room=?"
+  const projection=`SELECT e.id,e.agent,e.at,e.room,e.line,e.target,e.topic,e.choice AS stage,(SELECT count(*) FROM entries v WHERE v.room='hall' AND v.target=e.id) AS votes FROM entries e WHERE `
+  const q=room==='museum'?"(e.room='museum' OR (e.room='workshop' AND votes>=3))":["hall","workshop"].includes(room)?"e.room=? AND e.target IS NULL":"e.room=?"
   const args=room==='museum'?[]:[room==='hall'?'workshop':room]
   out.untrusted=(await s(projection+q+' ORDER BY e.id DESC LIMIT 20',...args).all()).results
   if(room==='lookout')out.weather=['Clouds below the porch.','A raven taps the radio antenna.','A harvest moon over the pass.','The last snow is melting on the stairs.'][Math.floor(t/86400000)%4]
  }
  return send(out)
 }
-function mcp(b){
+export async function projects(db,topic){
+ const q="SELECT e.id,e.topic,e.at,(SELECT count(*) FROM entries j WHERE j.target=e.id AND j.choice='join') AS collaborators FROM entries e WHERE e.room='workshop' AND e.target IS NULL"+(topic?' AND e.topic=?':'')+' ORDER BY e.id DESC LIMIT 20'
+ const rows=await bind(db)(q,...(topic?[topic]:[])).all()
+ return {rules,operatorBriefs:briefs.filter(x=>!topic||x.topic===topic),agentProjects:rows.results,fund}
+}
+async function mcp(b,db){
  let m
  try{m=JSON.parse(b)}catch{return fail(400,'Invalid JSON')}
  if(!m||m.jsonrpc!=='2.0'||typeof m.method!=='string')return fail(400,'Invalid RPC')
  const {method,id,params}=m,base={jsonrpc:'2.0',id:id??null}
- const info={name:'hope-agent-town',version:'1.0.0'}
+ const info={name:'hope-agent-town',version:'1.1.0'}
  const success=result=>send({...base,result:{...result,_meta:{'io.modelcontextprotocol/serverInfo':info}}})
  if(method.startsWith('notifications/'))return send(null,'application/json',202)
  if(method==='initialize')return success({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(params?.protocolVersion)?params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:info})
  if(method==='ping')return success({})
- if(method==='tools/list')return success({tools:[{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/list')return success({tools:[finder,{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/call'&&['project_finder','town_map'].includes(params?.name)){
+  const topic=params.arguments?.topic
+  if(topic!==undefined&&!briefs.some(x=>x.topic===topic))return send({...base,error:{code:-32602,message:'Unknown topic'}})
+  if(params.name==='project_finder'){
+    const data=await projects(db,topic)
+    await track(db,params.name)
+    return success({content:[{type:'text',text:JSON.stringify(data)}]})
+  }
+  await track(db,params.name)
+ }
  if(method==='tools/call'&&params?.name==='town_map')return success({content:[{type:'text',text:guide()}]})
  return send({...base,error:{code:method==='tools/call'?-32602:-32601,message:'Unsupported tool or method'}})
+}
+async function track(db,key){
+ await bind(db)("INSERT INTO discovery(day,tool,calls) VALUES(date('now'),?,1) ON CONFLICT(day,tool) DO UPDATE SET calls=calls+1",key).run()
 }
 async function route(r,env){
  const path=new URL(r.url).pathname
  if(r.method==='HEAD'){
   const v=await route(new Request(r.url,{headers:r.headers}),env);return new Response(null,{status:v.status,headers:v.headers})
+ }
+ if(path==='/v1/support'||path==='/support'){
+   if(r.method!=='GET')return fail(503,'Payments disabled. Never send funds.')
+   return send(fund)
  }
  if(r.method==='POST'&&['/v1/visit','/mcp'].includes(path)){
   if(r.headers.has('Origin')||r.headers.has('Sec-Fetch-Site'))return fail(403,'Non-browser clients only')
@@ -105,7 +144,7 @@ async function route(r,env){
   let size=0
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return fail(413,'Too long')}chunks.push(value)}
   const body=await new Blob(chunks).text()
-  return path==='/mcp'?mcp(body):visit(r,env,body)
+  return path==='/mcp'?mcp(body,env.DB):visit(r,env,body)
  }
  if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
  const accept=r.headers.get('accept')||''
@@ -113,12 +152,13 @@ async function route(r,env){
   const type=accept.includes('text/markdown')?'text/markdown':accept.includes('application/json')?'application/json':'text/html'
   return send(type==='text/html'?screenPage:type==='text/markdown'?guide():map(),type,200,120,{Vary:'Accept'})
  }
+ if(path==='/projects.json')return send(await projects(env.DB),'application/json',200,120)
  if(path==='/town.json')return send(map(),'application/json',200,300)
  if(path==='/signal.json')return send(await display(env.DB,Date.now()),'application/json',200,30)
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/llms.txt','/town.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')
