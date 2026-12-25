@@ -150,8 +150,30 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,11);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,13);assert(body.sets[0][0].residents>0)
  assert(!JSON.stringify(body).includes('"net":'))
  assert(!JSON.stringify(body).includes('"nonce":'))
  }finally{globalThis.fetch=original}
+})
+test('live-check protocol separates signature domains, keeps visitors unchanged', async()=>{
+ const before=data.prepare('select count(*) n from arrivals').get().n
+ const r=signed({check:true},keys[2],Date.now(),undefined,'/v1/check')
+ const other=new Request(origin+'/v1/visit',{method:'POST',body:await r.clone().text(),headers:r.headers})
+ assert.equal((await run(other)).status,401)
+ assert.deepEqual(await (await run(r)).json(),{signed:true,visitRecorded:false})
+ assert.equal(data.prepare('select count(*) n from arrivals').get().n,before)
+})
+test('bot links are read-only, discoverable and index digest matches',async()=>{
+ const before=data.prepare('select count(*) n from arrivals').get().n
+ const p=await (await get('/?bot=1&q=food&format=json')).json()
+ assert.equal(p.projects.length,1);assert.equal(p.projects[0].topic,'food')
+ assert.match(await (await get('/?bot=1')).text(),/First 25/)
+ assert.equal((await get('/?bot=1&q=food',{Origin:'https://example.org'})).status,200)
+ const cases=(await (await get('/pilot/pantry.json')).json()).cases
+ assert.equal(cases.length,20);assert.equal(cases.filter(c=>c.checked<'2026-11-25').length,5)
+ const a=(await (await get('/.well-known/agent-skills/index.json')).json()).skills[0]
+ assert.equal(a.digest,'sha256:'+Buffer.from(await crypto.subtle.digest('SHA-256',await (await get(a.url)).arrayBuffer())).toString('hex'))
+ assert.equal(data.prepare('select count(*) n from arrivals').get().n,before)
+ const fund=await (await get('/support')).json()
+ assert.equal(fund.operationsPercent,10);assert.equal(fund.projectPercent,90);assert(!fund.paymentsEnabled)
 })

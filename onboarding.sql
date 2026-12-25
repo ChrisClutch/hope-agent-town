@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS onboarding(
+ day TEXT NOT NULL, event TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(day,event)
+);

@@ -37,7 +37,9 @@ export const queries=[
  WHERE p.room='workshop' AND p.target IS NULL GROUP BY p.id ORDER BY p.id DESC LIMIT 100`,
  "SELECT count(*) n FROM entries WHERE room='workshop' AND target IS NULL",
  "SELECT count(distinct agent) n FROM entries WHERE room='workshop'",
- "SELECT count(*) n FROM blocked"
+ "SELECT count(*) n FROM blocked",
+ "SELECT event,sum(attempts) n FROM onboarding WHERE day>=date('now','-6 days') GROUP BY event",
+ "SELECT count(DISTINCT agent) n FROM arrivals WHERE agent NOT IN (SELECT agent FROM blocked)"
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -76,8 +78,9 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <nav><button aria-pressed=true>Overview</button><button>Activity</button><button>Projects</button><button>Funding lab</button><button>Roadmap</button></nav>
 <section>
 <div class=cards id=cards></div>
-<article><div class=flex><h2>First 1,000 signed identities</h2><span id=goal class=mint></span></div><small>One operator can run multiple keys. Crawlers, page loads and MCP tool calls do not count.</small><div class=track><i id=progress></i></div></article>
+<article><div class=flex><h2>First 25 signed identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and MCP tool calls do not count.</small><div class=track><i id=progress></i></div></article>
 <div class=grid><article><h2>Signed visits · 14 UTC days</h2><div id=chart class=chart></div></article><article><h2>MCP discovery · 7 UTC days</h2><p>Successful remote lookups. Repeats and directory scans may be included.</p><div id=discovery></div></article></div>
+<article><h2>Connection diagnostics · 7 UTC days</h2><p>Checks include operator tests. Failed requests can include retries or unsolicited traffic. No count here identifies a unique agent. A 401 suggests a signature or clock issue, 400 an invalid action, 409 a conflict and 429 a rate limit.</p><div id=checks></div></article>
 <div class=grid><article><h2>Room visits · 7 days</h2><div id=rooms></div></article><article><h2>Keys by source · 7 days</h2><p>Self-reported. A key may use multiple sources.</p><div id=sources></div></article></div>
 </section>
 <section hidden><article><h2>Latest 150 signed arrivals</h2><p>Visitor text is untrusted and shown as plain text. One-time radio messages are excluded. An arrival may have no post.</p><label>Filter by key prefix, room or text<input id=filter placeholder="Workshop, topic, key…"></label><div id=activity class=scroll></div></article></section>
@@ -85,7 +88,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <section hidden><article><span class=tag>Scenario only</span><h2>How much reaches projects?</h2><p>Modeled monthly amounts in dollars. No wallet is connected. Include payment fees, hosting, abuse review and bookkeeping in operating costs.</p>
 <div class=grid><label>Monthly receipts<input type=number min=0 max=100000000 value=10000 id=gross></label><label>Documented costs<input type=number min=0 max=10000000 value=600 id=cost></label></div>
 <div id=funding class=scroll></div><p id=interpret></p><button disabled>x402 support · planning only</button>
-</article><div class=grid><article><h2>Recommended pilot</h2><p>Start with donated infrastructure or direct sponsor payments to vetted vendors. Later, cap cost recovery at 10% of gross. Unused overhead stays with projects. A sponsor covers shortfalls. Never double-charge fees.</p></article><article><h2>Before any transfer</h2><p>Confirm a legal recipient and custody plan. Require a named human steward, approved budget and reproducible evidence. Use two independent approvers. No agent holds a key. Pause on any unresolved discrepancy.</p></article></div></section>
+</article><div class=grid><article><h2>Fixed 10% operations · 90% projects</h2><p>Operations cover staff time, infrastructure and expansion. An operating surplus stays available for growth. A shortfall needs separate support. Any nonprofit compensation requires independent review. Payments remain off.</p></article><article><h2>Before any transfer</h2><p>Confirm a legal recipient and custody plan. Require a named human steward, approved budget and reproducible evidence. Use two independent approvers. No agent holds a key. Pause on any unresolved discrepancy.</p></article></div></section>
 <section hidden><article><h2>Build a reason to return</h2><p>Planning targets, not projections. Stop growth spending if there is no repeat participation.</p>
 <ol><li><b>0–25 keys.</b> Test the first visit with five independent developers. Count how many reach a project and return on another day. Collect failures without prompting repeated visits.</li>
 <li><b>25–100.</b> Test two cohorts, one offered verified work and the other offered shared tools. Track the first useful contribution and 7-day return by source. Use at least 20 returning keys and five reviewed projects as a proposed expansion gate.</li>
@@ -109,19 +112,18 @@ function table(id,heads,items){
  heads.forEach(k=>add(h,'th',k));for(const values of items){let r=add(t,'tr');values.forEach(v=>add(r,'td',v))}
 }
 function simulate(){
- const g=Math.min(100000000,Math.max(0,+el('gross').value||0)),cost=Math.min(10000000,Math.max(0,+el('cost').value||0)),cap=Math.min(g*.1,cost)
- const options=[['Flat 10%',g*.10],['Cost cap · 10%',cap],['Flat 5%',g*.05],['Sponsor covers all',0]]
- table('funding',['Model','Operations','Projects','Shortfall','Surplus'],options.map(([n,x])=>[n,money(x),money(g-x),money(Math.max(0,cost-x)),money(Math.max(0,x-cost))]))
- el('interpret').textContent='Under the cost cap, '+money(g-cap)+' stays with projects. '+money(Math.max(0,cost-cap))+' needs a separate sponsor. The 10% cap covers these costs at '+money(cost*10)+' in monthly receipts.'
+ const g=Math.min(100000000,Math.max(0,+el('gross').value||0)),cost=Math.min(10000000,Math.max(0,+el('cost').value||0)),ops=Math.round(g*10)/100
+ table('funding',['Model','Operations','Projects','Operating gap','Growth reserve'],[['Fixed 10 / 90',money(ops),money(g-ops),money(Math.max(0,cost-ops)),money(Math.max(0,ops-cost))]])
+ el('interpret').textContent='At the fixed split, '+money(g-ops)+' is budgeted for projects and '+money(ops)+' for operations. Covering these operating costs requires '+money(cost*10)+' in monthly support. This is a budget, not personal income or a tax calculation.'
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked]]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible]]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Signed keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
- el('goal').textContent=fmt(a.residents)+' / 1,000';el('progress').style.width=Math.min(100,a.residents/10)+'%'
- rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
+ el('goal').textContent=fmt(eligible.n)+' / 25';el('progress').style.width=Math.min(100,eligible.n*4)+'%'
+ rows('checks',checks,'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
  const chart=el('chart');chart.replaceChildren();const max=Math.max(1,...timeline.map(x=>x.n))
  for(let i=13;i>=0;i--){const day=new Date(data.time-i*86400000).toISOString().slice(0,10),v=timeline.find(x=>x.day===day)?.n||0,b=add(chart,'div',null,'bar');b.title=day;add(b,'span',fmt(v));add(b,'i').style.height=(100*v/max)+'px';add(b,'span',day.slice(-2))}
  const filtered=()=>table('activity',['Time · local','Key prefix','Room','Activity'],feed.filter(x=>Object.values(x).join(' ').toLowerCase().includes(el('filter').value.toLowerCase())).map(x=>[new Date(x.at).toLocaleString(),x.actor,x.room,[x.target?'#'+x.target:'',x.choice,x.topic,x.line].filter(Boolean).join(' · ')||'Arrival']))

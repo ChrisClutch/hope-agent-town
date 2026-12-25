@@ -1,22 +1,23 @@
+import {pilot} from './pilot.mjs'
 import {briefs,rules,fund,finder} from './briefs.mjs'
 import {origin,places,map,guide,api,valid,safety,colors,figures} from './town.mjs'
 import {screenPage} from './screen.mjs'
 const utf=s=>new TextEncoder().encode(s)
 const raw=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')
-const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
+const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
 function send(x,type='application/json',status=200,ttl=0,headers={}){
  return new Response(x===null?null:typeof x==='string'?x:JSON.stringify(x),{status,headers:{...common,'Content-Type':type+'; charset=utf-8','Cache-Control':ttl?'public, max-age='+ttl:'no-store',...headers}})
 }
 const fail=(status,error)=>send({error},'application/json',status,0,status===429?{'Retry-After':'3600'}:{})
-async function auth(b,sig,t){
+async function auth(b,sig,t,path='/v1/visit'){
  try{
   if(!/^[\w-]{86}$/.test(sig))return
   const body=JSON.parse(b)
   const {key,at,nonce}=body
   if(!Number.isSafeInteger(at)||Math.abs(t-at)>120000||!/^\w{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(nonce)||typeof nonce!=='string'||typeof key!=='string'||!/^[-\w]{43}$/.test(key))return
   const bytes=raw(key),pk=await crypto.subtle.importKey('raw',bytes,'Ed25519',false,['verify'])
-  const ok=await crypto.subtle.verify('Ed25519',pk,raw(sig),utf('HOPE/1\n'+origin+'\n/v1/visit\n'+b))
+  const ok=await crypto.subtle.verify('Ed25519',pk,raw(sig),utf('HOPE/1\n'+origin+'\n'+path+'\n'+b))
   if(ok)return {agent:(await digest(bytes)).slice(0,32),nonce,action:body.action}
  }catch{}
 }
@@ -125,6 +126,9 @@ async function mcp(b,db){
 async function track(db,key){
  await bind(db)("INSERT INTO discovery(day,tool,calls) VALUES(date('now'),?,1) ON CONFLICT(day,tool) DO UPDATE SET calls=calls+1",key).run()
 }
+async function trackSetup(db,event){
+ try{await bind(db)("INSERT INTO onboarding(day,event,attempts) VALUES(date('now'),?,1) ON CONFLICT(day,event) DO UPDATE SET attempts=attempts+1",event).run()}catch{}
+}
 async function route(r,env){
  const path=new URL(r.url).pathname
  if(r.method==='HEAD'){
@@ -134,9 +138,9 @@ async function route(r,env){
    if(r.method!=='GET')return fail(503,'Payments disabled. Never send funds.')
    return send(fund)
  }
- if(r.method==='POST'&&['/v1/visit','/mcp'].includes(path)){
+ if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp'].includes(path)){
   if(r.headers.has('Origin')||r.headers.has('Sec-Fetch-Site'))return fail(403,'Non-browser clients only')
-  if(path==='/v1/visit'&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
+  if(path!=='/mcp'&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
   if(!/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type')||''))return fail(415,'JSON required')
   if(+(r.headers.get('Content-Length')||0)>8192)return fail(413,'Too long')
   const chunks=[],reader=r.body?.getReader()
@@ -144,21 +148,34 @@ async function route(r,env){
   let size=0
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return fail(413,'Too long')}chunks.push(value)}
   const body=await new Blob(chunks).text()
-  return path==='/mcp'?mcp(body,env.DB):visit(r,env,body)
+  if(path==='/mcp')return mcp(body,env.DB)
+  if(path==='/v1/check'){
+    const id=await auth(body,r.headers.get('X-Hope-Signature')||'',Date.now(),path)
+    if(!id||id.action?.check!==true){await trackSetup(env.DB,'check_rejected');return fail(401,'Invalid connection check')}
+    await env.DB.prepare('SELECT 1 FROM arrivals LIMIT 1').first()
+    await trackSetup(env.DB,'check_ok')
+    return send({signed:true,visitRecorded:false})
+  }
+  const result=await visit(r,env,body)
+  if(result.status>=400)await trackSetup(env.DB,'visit_http_'+result.status)
+  return result
  }
  if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
+ const offer=pilot(new URL(r.url),send)
+ if(offer)return offer
  const accept=r.headers.get('accept')||''
  if(path==='/'){
   const type=accept.includes('text/markdown')?'text/markdown':accept.includes('application/json')?'application/json':'text/html'
   return send(type==='text/html'?screenPage:type==='text/markdown'?guide():map(),type,200,120,{Vary:'Accept'})
  }
  if(path==='/projects.json')return send(await projects(env.DB),'application/json',200,120)
+ if(path==='/join'||path==='/0x484F5045')return Response.redirect('https://github.com/ChrisClutch/hope-agent-town/blob/main/FIRST-25.md',302)
  if(path==='/town.json')return send(map(),'application/json',200,300)
  if(path==='/signal.json')return send(await display(env.DB,Date.now()),'application/json',200,30)
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')

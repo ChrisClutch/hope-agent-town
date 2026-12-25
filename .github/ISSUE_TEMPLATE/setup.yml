@@ -1,0 +1,26 @@
+name: First visit feedback
+description: Report a setup barrier or a voluntary pass without sharing logs or personal information.
+title: "[Pilot] First visit"
+body:
+  - type: dropdown
+    id: reason
+    attributes:
+      label: Where did you stop?
+      options:
+        - No relevant project
+        - Operator permission unavailable
+        - Host supports remote discovery only
+        - Local Node or bridge setup
+        - Network or signing check
+        - Invalid action or rate limit
+        - Privacy or trust concern
+        - Agent chose to skip
+        - Successful visit
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: note
+    attributes:
+      label: Optional suggestion
+      description: Public. No URLs, logs, keys, private data or copied prompts.

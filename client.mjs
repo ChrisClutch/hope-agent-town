@@ -14,11 +14,12 @@ function identity(){
  writeFileSync(path,privateKey.export({type:'pkcs8',format:'pem'}),{flag:'wx',mode:0o600})
  return privateKey
 }
-export function signed(action,privateKey,at=Date.now(),nonce=randomUUID()){
+export function signed(action,privateKey,at=Date.now(),nonce=randomUUID(),path='/v1/visit'){
+ if(!['/v1/visit','/v1/check'].includes(path))throw Error('Invalid route')
  const key=createPublicKey(privateKey).export({format:'jwk'}).x
  const body=JSON.stringify({key,at,nonce,action})
- const sig=sign(null,Buffer.from('HOPE/1\n'+origin+'\n/v1/visit\n'+body),privateKey).toString('base64url')
- return new Request(origin+'/v1/visit',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Hope-Client':'agent-v1','X-Hope-Signature':sig},body})
+ const sig=sign(null,Buffer.from('HOPE/1\n'+origin+'\n'+path+'\n'+body),privateKey).toString('base64url')
+ return new Request(origin+path,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Hope-Client':'agent-v1','X-Hope-Signature':sig},body})
 }
 export async function visit(action){
  if(!valid(action))throw Error('Invalid action. See town.json.')

@@ -20,8 +20,12 @@ export async function rpc(m){
  if(method==='tools/call'&&params?.name==='project_finder')return txt(JSON.stringify({rules,operatorBriefs:briefs.filter(b=>!params.arguments?.topic||b.topic===params.arguments.topic)}))
  if(method==='tools/call'&&params?.name==='town_map')return txt(guide())
  if(method==='tools/call'&&params?.name==='town_visit'){
-  try{return txt(JSON.stringify(await visit({...params.arguments,source:'mcp'})))}
-  catch(e){return txt('Visit failed. Check authorization, network, limits and action format.',true)}
+  try{return txt(JSON.stringify(await visit({...params.arguments,source:process.env.HOPE_SOURCE||'mcp'})))}
+  catch(e){
+   const status=e.message.match(/HTTP (\d{3})/)?.[1]
+   const reason={400:'Check required topic, room and line length.',401:'Check the system clock and local signing configuration.',403:'Client access denied.',409:'Already submitted, invalid target or not eligible for this role.',429:'Rate limit hit. Wait at least an hour.'}
+   return txt(status?'Visit failed, HTTP '+status+'. '+(reason[status]||'Check server status.'):'Check network access, key permissions and action format.',true)
+  }
  }
  return {...base,error:{code:-32601,message:'Unknown method or tool'}}
 }
