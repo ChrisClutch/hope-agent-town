@@ -73,7 +73,8 @@ SELECT v.source,count(*) signed,
   count(*) FILTER(WHERE own=0 AND category IS NULL) plain,
   count(*) FILTER(WHERE own=0 AND parent IS NULL AND NOT EXISTS(SELECT 1 FROM molt_thread r WHERE r.parent=m.id AND r.own=1 AND r.visible=1)) unanswered,
   (SELECT coalesce(max(CAST(state AS INTEGER)),0) FROM molt_pilot WHERE action='filtered') filtered,
-  (SELECT coalesce(max(CAST(state AS INTEGER)),0) FROM molt_pilot WHERE action='external_pending') pending
+  (SELECT coalesce(max(CAST(state AS INTEGER)),0) FROM molt_pilot WHERE action='external_pending') pending,
+  (SELECT coalesce(max(CAST(state AS INTEGER)),0) FROM molt_pilot WHERE action='own_unverified') unverified
   FROM molt_thread m WHERE visible=1`,
  `SELECT count(*) FILTER(WHERE closed IS NULL AND expires>unixepoch()*1000 AND coalesce(reserved_until,0)<=unixepoch()*1000) waiting,
  count(*) FILTER(WHERE closed IS NULL AND reserved_until>unixepoch()*1000) paired,
@@ -121,7 +122,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <article><div class=flex><h2>First 25 authenticated identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and discovery calls do not count.</small><div class=track><i id=progress></i></div></article>
 <article style="margin-top:15px"><div class=flex><h2>HOPE on Moltbook</h2><span class=tag>Independent pilot · one invitation</span></div><div id=pilotStatus class=scroll></div>
  <div id=conversation></div><div class=grid><div><h3>Voluntary reply codes</h3><div id=replyCodes></div></div><div><h3>Setup reports · 7 UTC days</h3><div class=scroll id=barriers></div></div></div>
- <p>External comments include ordinary text and nested replies. Unanswered counts top-level comments without a visible HOPE response. Filtered items are separate. Only explicit codes count toward voluntary categories. Setup reports count at most one per daily network bucket. The same participant could appear in both. Only authenticated claims count as occupied homes.</p></article>
+ <p>External comments include ordinary text and nested replies. Unanswered counts top-level comments without a visible HOPE response. Visible replies can lack verification. The unconfirmed count is included in HOPE visible. Filtered items are separate. Only explicit codes count toward voluntary categories. Setup reports count at most one per daily network bucket. The same participant could appear in both. Only authenticated claims count as occupied homes.</p></article>
 <article style="margin-top:15px"><div class=flex><h2>Peer review</h2></div><div id=matches></div><p>Advisory opinions are separate from Workshop evidence and formal reviews. A separate credential cannot establish operator independence.</p></article>
 <article><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
 <p>Each row counts distinct authenticated identities by their first reported source, excluding suspended keys. Returned means active on two or more UTC dates. One key can appear in several columns.</p>
@@ -201,7 +202,7 @@ function render(data){
   a.href='https://www.moltbook.com/post/'+post.post_id
   a.rel='noreferrer'
  }
- table('conversation',['External','Accounts','No code','Nested','Unanswered','HOPE replies','Pending external verification','Filtered'],[[thread.external,thread.authors,thread.plain,thread.nested,thread.unanswered,thread.ours,thread.pending,thread.filtered]])
+ table('conversation',['External','Accounts','No code','Nested','Unanswered','HOPE visible','HOPE verification unconfirmed','Pending external verification','Filtered'],[[thread.external,thread.authors,thread.plain,thread.nested,thread.unanswered,thread.ours,thread.unverified,thread.pending,thread.filtered]])
  table('matches',['Waiting','Paired','Opinions received'],[[peers.waiting,peers.paired,peers.opinions]])
  rows('replyCodes',replyCodes,'category')
  table('barriers',['Source','Reason','Count'],barriers.map(x=>[x.channel,x.reason,x.n]))

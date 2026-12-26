@@ -86,3 +86,18 @@ test('paginated roots and nested comments counted once, incomplete fetch preserv
  assert(!partial.complete)
  assert.equal(rows().length,4)
 })
+test('public visibility and verification are distinct, with no promotion of failed submissions',async t=>{
+ const {env,db}=fixture(t)
+ const id=i=>sample.slice(0,-1)+i
+ const child=(i,verification_status)=>({id:id(i),verification_status,author:{name:handle}})
+ const comments=['failed','pending','verified','verified'].map((status,i)=>({
+  id:id(i),author:{name:'visitor'},replies:[child(i+4,status)]
+ }))
+ for(const [i,state] of ['verification_failed','submitted','submitted','verification_failed'].entries()){
+  db.prepare('INSERT INTO molt_replies(slot,parent,state,started,updated,published_id) VALUES(?,?,?,1,1,?)').run(i+1,id(i),state,id(i+4))
+ }
+ await sync(env,async()=>({ok:true,obj:{comments,has_more:false}}),sample)
+ assert.equal(db.prepare('SELECT count(*) n FROM molt_thread WHERE own=1 AND visible=1').get().n,4)
+ assert.equal(db.prepare("SELECT state FROM molt_pilot WHERE action='own_unverified'").get().state,'2')
+ assert.deepEqual(db.prepare('SELECT state FROM molt_replies ORDER BY slot').all().map(x=>x.state),['verification_failed','submitted','published','verification_failed'])
+})

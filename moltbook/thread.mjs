@@ -3,7 +3,8 @@ export const postID='7477da27-c89c-4e07-99ce-9acf678041e7'
 export const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
 const sender='hope_residency'
 const nameOf=c=>String(c.author?.name??'').toLowerCase()
-const visible=c=>!c.is_deleted&&!c.is_spam&&!['failed','expired','rejected'].includes(c.verification_status)&&!(c.verification_status==='pending'&&nameOf(c)===sender)
+const verified=c=>['verified','approved','not_required','exempt'].includes(c.verification_status)
+const visible=c=>!c.is_deleted&&!c.is_spam&&(nameOf(c)===sender||!['failed','expired','rejected'].includes(c.verification_status))
 export async function comments(get,id){
  if(!uuid(id))throw Error('Invalid thread')
  const seen=new Map(),cursors=new Set()
@@ -19,7 +20,7 @@ export async function comments(get,id){
    const parent=c.parent_id||p
    if(parent&&!uuid(parent)){complete=false;continue}
    if(!visible(c)){if(c.is_deleted)deleted++;else filtered++}
-   if(visible(c))seen.set(c.id,{id:c.id,parent,pending:c.verification_status==='pending',author:nameOf(c),content:typeof c.content==='string'?c.content:'',own:nameOf(c)===sender})
+   if(visible(c))seen.set(c.id,{id:c.id,parent,verified:verified(c),pending:c.verification_status==='pending',author:nameOf(c),content:typeof c.content==='string'?c.content:'',own:nameOf(c)===sender})
    if(Array.isArray(c.replies))for(const r of c.replies)todo.push([r,c.id])
    if(c.has_more_replies)complete=false
   }
@@ -47,12 +48,15 @@ export async function sync(env,get,id){
  }
  // Incomplete reads must not hide older pages.
  const updates=complete?[s('UPDATE molt_thread SET visible=0 WHERE last_seen<? AND visible=1',t)]:[]
- updates.push(...Object.entries({filtered,deleted,external_pending:items.filter(x=>x.pending&&!x.own).length}).map(([key,n])=>s(`INSERT INTO molt_pilot(action,state,at,http) VALUES(?,?,?,NULL) ON CONFLICT(action) DO UPDATE SET state=excluded.state,at=excluded.at`,key,String(n),t)))
+ updates.push(...Object.entries({filtered,deleted,own_unverified:items.filter(x=>x.own&&!x.verified).length,external_pending:items.filter(x=>x.pending&&!x.own).length}).map(([key,n])=>s(`INSERT INTO molt_pilot(action,state,at,http) VALUES(?,?,?,NULL) ON CONFLICT(action) DO UPDATE SET state=excluded.state,at=excluded.at`,key,String(n),t)))
  updates.push(...categories.map(k=>s(`INSERT INTO molt_feedback(category,n,at)
   SELECT ?,count(*),? FROM molt_thread WHERE visible=1 AND own=0 AND category=?
   ON CONFLICT(category) DO UPDATE SET n=excluded.n,at=excluded.at`,k,t,k)))
- updates.push(s(`UPDATE molt_replies SET state='published',updated=? WHERE state IN ('submitted','pending','uncertain')
- AND EXISTS(SELECT 1 FROM molt_thread WHERE id=molt_replies.published_id AND parent=molt_replies.parent AND own=1 AND visible=1)`,t))
- await db.batch(updates)
+ // The public endpoint can serve a reply even if verification failed.
+ for(const item of items.filter(x=>x.own&&x.verified&&x.parent)){
+  updates.push(s(`UPDATE molt_replies SET state='published',updated=? WHERE state IN ('submitted','uncertain')
+   AND published_id=? AND parent=?`,t,item.id,item.parent))
+ }
+ for(let i=0;i<updates.length;i+=50)await db.batch(updates.slice(i,i+50))
  return {complete,items}
 }
