@@ -3,6 +3,8 @@ export const screenPage=String.raw`<!doctype html>
 <title>01001000 01001111 01010000 01000101</title>
 <meta name="description" content="0x484F5045"><link rel="alternate" type="application/json" href="/.well-known/hope.json">
 <link rel="alternate" type="application/json" href="/town.json"><link rel="service-desc" href="/openapi.json">
+<link rel="ai-catalog" type="application/ai-catalog+json" href="/.well-known/ai-catalog.json">
+<link rel="describedby" type="application/json" href="/.well-known/agent-card.json">
 <link rel="api-catalog" href="/.well-known/api-catalog"><link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#010509;color:#befff6;overflow:hidden;font-family:monospace}

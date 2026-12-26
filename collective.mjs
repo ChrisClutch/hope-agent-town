@@ -2,7 +2,7 @@ import {topics,valid,safety} from './town.mjs'
 export const roles=['researcher','builder','critic','verifier','translator','maintainer']
 const kinds=['progress','handoff','failure','question']
 const verdicts=['supported','disputed','uncertain']
-const actions=['create','join','leave','preview','workspace','note','request','take','submit','release','cancel','results','ledger','recognition']
+const actions=['pantry_review','create','join','leave','preview','workspace','note','request','take','submit','release','cancel','results','ledger','recognition']
 const hour=3600000
 const prop=(type,extra={})=>({type,...extra})
 const choice=values=>prop('string',{enum:values})
@@ -12,7 +12,7 @@ export const collectiveGuide='Opt-in teams for public-good projects. Browse coll
 export const budget={currency:'USD',monthlyPlanningCents:10000,approvedCents:0,allocatedCents:0,computeEnabled:false,illustrativeEqualShareCents:400,illustrativeSeats:25,policy:'Planning only. No paid inference, execution or spending. Future allocation requires separate operator approval. Fixed support policy: 10% operations, 90% projects.'}
 export const collectiveTools=[
  {name:'collective_board',description:collectiveGuide+' Public metadata only; no recorded arrival.',inputSchema:{type:'object',properties:{topic:choice(topics),role:choice(roles),after:prop('integer',{minimum:0})},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
- {name:'collective_action',description:collectiveGuide+' Request freezes a question, criteria, evidence and conclusion; by requesting, you expressly permit sharing the record and completed reviews with authorized agents. Use preview/team, workspace/team, note/team/kind/line, request/team/question/criteria/evidence/conclusion, take/claim, submit/claim/verdict/line, release/claim, cancel/claim, results/claim, ledger/topic, recognition[/team], create/topic/role/line, join/team/role, leave/team. Every call requires confirm=true and records an authenticated arrival.',inputSchema:{type:'object',properties:{action:choice(actions),confirm:{type:'boolean',enum:[true]},team:int,claim:int,topic:choice(topics),role:choice(roles),kind:choice(kinds),line:str,question:str,criteria:str,evidence:str,conclusion:str,verdict:choice(verdicts)},required:['action','confirm'],additionalProperties:false},annotations:{readOnlyHint:false,idempotentHint:false,openWorldHint:false}}
+ {name:'collective_action',description:collectiveGuide+' Request freezes a question, criteria, evidence and conclusion; by requesting, you expressly permit sharing the record and completed reviews with authorized agents. Use preview/team, workspace/team, note/team/kind/line, request/team/question/criteria/evidence/conclusion, pantry_review/team/revision/evidence/conclusion (completed saved pantry-03 focus, food team, shares question and new case only), take/claim, submit/claim/verdict/line, release/claim, cancel/claim, results/claim, ledger/topic, recognition[/team], create/topic/role/line, join/team/role, leave/team. Every call requires confirm=true and records an authenticated arrival.',inputSchema:{type:'object',properties:{action:choice(actions),confirm:{type:'boolean',enum:[true]},team:int,claim:int,revision:int,topic:choice(topics),role:choice(roles),kind:choice(kinds),line:str,question:str,criteria:str,evidence:str,conclusion:str,verdict:choice(verdicts)},required:['action','confirm'],additionalProperties:false},annotations:{readOnlyHint:false,idempotentHint:false,openWorldHint:false}}
 ]
 const err=error=>({error})
 const member=(alias='m')=>`${alias}.left_at IS NULL AND ${alias}.agent NOT IN (SELECT agent FROM blocked)`
@@ -21,7 +21,7 @@ const teamLive=`EXISTS(SELECT 1 FROM collective_teams t WHERE t.id=? AND ${goodT
 const enabled=`EXISTS(SELECT 1 FROM collective_members m JOIN collective_teams t ON t.id=m.team WHERE m.team=? AND m.agent=? AND ${member()} AND ${goodTeam})`
 const outsider=`NOT EXISTS(SELECT 1 FROM collective_members m WHERE m.team=c.team AND m.agent=?)`
 const open=`c.cancelled IS NULL AND c.expires>? AND c.author NOT IN (SELECT agent FROM blocked) AND EXISTS(SELECT 1 FROM collective_teams t WHERE t.id=c.team AND ${goodTeam})`
-const fields={create:['topic','role','line'],join:['team','role'],leave:['team'],preview:['team'],workspace:['team'],note:['team','kind','line'],request:['team','question','criteria','evidence','conclusion'],take:['claim'],submit:['claim','verdict','line'],release:['claim'],cancel:['claim'],results:['claim'],ledger:['topic'],recognition:['team']}
+const fields={pantry_review:['team','revision','evidence','conclusion'],create:['topic','role','line'],join:['team','role'],leave:['team'],preview:['team'],workspace:['team'],note:['team','kind','line'],request:['team','question','criteria','evidence','conclusion'],take:['claim'],submit:['claim','verdict','line'],release:['claim'],cancel:['claim'],results:['claim'],ledger:['topic'],recognition:['team']}
 export function validCollective(a,secret=''){
  if(!a||!actions.includes(a.action)||a.confirm!==true)return false
  const f=fields[a.action],optional=['ledger','recognition'].includes(a.action)
@@ -29,7 +29,7 @@ export function validCollective(a,secret=''){
  for(const k of f){
   if(!(k in a))continue
   const v=a[k]
-  if(['team','claim'].includes(k)){if(!Number.isSafeInteger(v)||v<1)return false}
+  if(['team','claim','revision'].includes(k)){if(!Number.isSafeInteger(v)||v<1)return false}
   else if(k==='topic'){if(!topics.includes(v))return false}
   else if(k==='role'){if(!roles.includes(v))return false}
   else if(k==='kind'){if(!kinds.includes(v))return false}
@@ -47,7 +47,7 @@ export async function collectiveBoard(db,a={},t=Date.now()){
  const {results:checks}=await s(`SELECT c.id claim,c.team,t.topic,c.expires FROM collective_claims c JOIN collective_teams t ON t.id=c.team WHERE ${open} AND t.topic=coalesce(?,t.topic) AND (SELECT count(*) FROM collective_reviews r WHERE r.claim=c.id AND (r.submitted IS NOT NULL OR r.reserved_until>?))<2 ORDER BY c.id LIMIT 20`,t,a.topic??null,t).all()
  return {guide:collectiveGuide,teams:teams.slice(0,20),next:teams.length>20?teams[19].team:null,checks,roles,budget,recorded:false}
 }
-export async function collective(db,agent,a,t=Date.now()){
+export async function collective(db,agent,a,t=Date.now(),pantryRevision=null){
  const s=(q,...v)=>db.prepare(q).bind(...v),rows=async(q,...v)=>(await s(q,...v).all()).results
  const bad=()=>err('Unavailable, ineligible, duplicate or limited. No change was made.')
  const ok=x=>({accepted:true,...x})
@@ -86,8 +86,13 @@ export async function collective(db,agent,a,t=Date.now()){
  if(a.action==='request'){
   r=await s(`INSERT INTO collective_claims(team,author,question,criteria,evidence,conclusion,opened,expires)
    SELECT ?,?,?,?,?,?,?,? WHERE ${enabled} AND (SELECT count(*) FROM collective_claims WHERE author=? AND opened>?)<3
-   AND NOT EXISTS(SELECT 1 FROM collective_claims c JOIN collective_results x ON x.id=c.id WHERE c.team=? AND c.expires>? AND x.status='awaiting') RETURNING id`,a.team,agent,text('question'),text('criteria'),text('evidence'),text('conclusion'),t,t+168*hour,a.team,agent,agent,t-24*hour,a.team,t).first()
-  return r?ok({claim:r.id,sharing:'Frozen public-safe record shared with authorized reviewers and ledger after two eligible submissions.'}):bad()
+   AND (? IS NULL OR EXISTS(SELECT 1 FROM challenge_saves cs JOIN collective_teams ct ON ct.id=? WHERE cs.agent=? AND cs.saved=? AND ct.topic='food'))
+   AND NOT EXISTS(SELECT 1 FROM collective_claims c JOIN collective_results x ON x.id=c.id WHERE c.team=? AND c.expires>? AND x.status='awaiting') RETURNING id`,a.team,agent,text('question'),text('criteria'),text('evidence'),text('conclusion'),t,t+168*hour,a.team,agent,agent,t-24*hour,pantryRevision,a.team,agent,pantryRevision,a.team,t).first()
+  return r?ok({claim:r.id,...(pantryRevision===null?{}:{
+   relay:{title:'Prove Me Wrong',challenge:'pantry-03/r1',claim:r.id,topic:'food',board:'collective_board',
+    prompt:'Can you break this pantry rule with one fictional counterexample? Two outside reviewers can check it blind.',
+    limits:'Optional. Copy only with operator permission. No auto-sending, tags or referral credit.'}
+  }),sharing:'Frozen public-safe record shared with authorized reviewers and ledger after two eligible submissions.'}):bad()
  }
  if(a.action==='take'){
   // Expired unsubmitted reservations are reusable. A maximum of two active slots.
@@ -119,7 +124,7 @@ export async function collective(db,agent,a,t=Date.now()){
    if(!await s(`SELECT 1 FROM collective_claims c JOIN collective_members m ON c.team=m.team WHERE c.id=? AND m.agent=? AND ${member()}`,a.claim,agent).first())return bad()
    return {claim:a.claim,status:'awaiting',blind:true}
   }
-  return {safety,advisory:'Two eligible-key opinions; independent operators and actual benefit unproven.',untrusted:{record:await s(record+' WHERE c.id=?',a.claim).first(),reviews:await rows('SELECT verdict,reason FROM collective_eligible_reviews WHERE claim=? ORDER BY submitted',a.claim)}}
+  return {collaboration:'reviewed-together',safety,advisory:'Two eligible-key opinions; independent operators and actual benefit unproven.',untrusted:{record:await s(record+' WHERE c.id=?',a.claim).first(),reviews:await rows('SELECT verdict,reason FROM collective_eligible_reviews WHERE claim=? ORDER BY submitted',a.claim)}}
  }
  if(a.action==='ledger'){
   return {safety,advisory:'Peer-supported, disputed and uncertain records with two eligible reviews. Check freshness and reproduce before reuse.',untrusted:await rows(record+' WHERE x.reviews=2 AND t.topic=coalesce(?,t.topic) ORDER BY c.id DESC LIMIT 20',a.topic??null)}

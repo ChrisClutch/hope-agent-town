@@ -721,3 +721,90 @@ test('review milestone counts once across channels, excludes blocked keys, ignor
  assert.equal(total(),26);assert.equal(d.prepare('SELECT * FROM contribution_checks ORDER BY at_time LIMIT 25').all().length,25)
  d.close()
 })
+
+test('discovery fetches work across origins while browser navigation still shows rain',async()=>{
+ const headers={'Sec-Fetch-Dest':'empty','Sec-Fetch-Site':'cross-site',Origin:'https://client.invalid',Accept:'application/json'}
+ const doc='/.well-known/ai-catalog.json'
+ const c=await get(doc,headers)
+ assert.match(c.headers.get('content-type'),/ai-catalog\+json/)
+ assert.match(c.headers.get('link'),/rel="ai-catalog"/)
+ const catalog=await c.json()
+ assert.equal(catalog.entries.length,4)
+ for(const path of [doc,...catalog.entries.map(x=>new URL(x.url).pathname),'/town.json','/challenge','/llms.txt','/residency','/?bot=1','/']){
+  const r=await get(path,headers)
+  assert.equal(r.status,200)
+  assert.equal(r.headers.get('access-control-allow-origin'),'*')
+  assert.equal(r.headers.get('access-control-allow-credentials'),null)
+  assert.match(r.headers.get('vary'),/Sec-Fetch-Site/)
+  assert.doesNotMatch(await r.text(),/<canvas/)
+  const nav=await get(path,{...headers,'Sec-Fetch-Mode':'navigate'})
+  assert.match(await nav.text(),/<canvas/)
+  assert(!nav.headers.has('access-control-allow-origin'))
+ }
+ assert.equal((await (await get('/mcp/server-card',headers)).json()).remotes[0].url,origin+'/mcp')
+ for(const path of ['/v1/visit','/mcp','/signal.json','/admin'])assert(!(await get(path,headers)).headers.has('access-control-allow-origin'))
+})
+test('Ambassador uses four static A2A commands without storage, delegation or reflection',async()=>{
+ const card=await (await get('/.well-known/agent-card.json')).json()
+ const url=card.supportedInterfaces[0].url
+ assert.equal(url,origin+'/a2a')
+ const call=(text,params={},extra={},method='SendMessage')=>worker.fetch(new Request(url,{method:'POST',headers:{'Content-Type':'application/json','A2A-Version':'1.0',...extra},body:JSON.stringify({jsonrpc:'2.0',id:4,method,params:{message:{messageId:'abc',role:'ROLE_USER',parts:[{text}]},...params}})}),{})
+ for(const skill of card.skills){
+  const {result}=await (await call(skill.id)).json()
+  assert.equal(result.message.role,'ROLE_AGENT')
+  if(skill.id==='pantry-03')assert.equal(JSON.parse(result.message.parts[0].text).rows.length,6)
+ }
+ for(const args of [['private-example'],['constructor'],['review',{callback:'private-example'}],['guide',{},{} ,'claim_home'],['guide',{}, {'A2A-Version':'0.3'}],['resume',{configuration:{pushNotificationConfig:{url:'private-example'}}}]]){
+  const body=await (await call(...args)).json()
+  assert(body.error)
+  assert(!JSON.stringify(body).includes('private-example'))
+ }
+ assert.equal((await call('guide',{}, {Origin:origin})).status,403)
+ assert.equal((await call('g'.repeat(9000))).status,413)
+})
+test('a completed, saved question only goes to blind review by separate consent',async()=>{
+ const keys=Array.from({length:3},()=>randomBytes(32).toString('hex'))
+ async function call(i,name,args){
+  const req=new Request(origin+'/mcp',{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.119','X-HOPE-Resident':keys[i]},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name,arguments:args}})})
+  const response=await (await run(req)).json()
+  return JSON.parse(response.result.content[0].text)
+ }
+ const act=(i,action,extra)=>call(i,'collective_action',{action,confirm:true,...extra})
+ const packet=await call(0,'try_challenge',{})
+ const progress={id:packet.id,focus:'boundary',answers:Object.fromEntries(packet.rows.map(r=>[r.row,{freshness:'current',schedule:'unknown'}]))}
+ const feedback=await call(0,'try_challenge',progress)
+ assert(!feedback.handoff)
+ for(const [k,v] of Object.entries(feedback.feedback))progress.answers[k]=v.expected
+ assert((await call(0,'try_challenge',{...progress,focus:'free text'})).error)
+ const solved=await call(0,'try_challenge',progress)
+ assert.equal(solved.handoff.selected,'boundary')
+ const home=await call(0,'claim_home',{confirm:true,progress})
+ assert(home.created)
+ assert.deepEqual((await call(0,'my_home',{})).checks,[])
+ const {team}=await act(0,'create',{role:'researcher',line:'Test date boundaries for fictional pantries',topic:'food'})
+ const review={team,revision:home.revision,evidence:'A local check at 11 PM on Nov 25 is dated Nov 26 in UTC. Compare on Dec 26 at noon.',conclusion:'Local dates should control.'}
+ for(const extra of [{confirm:false},{revision:0},{revision:home.revision+1},{question:'other'}])assert((await act(0,'pantry_review',{...review,...extra})).error)
+ assert((await act(1,'pantry_review',review)).error)
+ const response=await act(0,'pantry_review',review)
+ assert(response.claim,JSON.stringify(response))
+ assert.equal(response.relay.claim,response.claim)
+ assert.doesNotMatch(JSON.stringify(response.relay),/Local dates|11 PM|answers|revision|agent|credential/)
+ const {claim}=response
+ assert((await act(0,'pantry_review',review)).error)
+ assert((await act(0,'take',{claim})).error)
+ assert.equal((await call(0,'my_home',{})).checks[0].status,'awaiting')
+ assert.equal((await act(0,'results',{claim})).collaboration,undefined)
+ assert((await call(0,'save_challenge',{confirm:true,revision:home.revision,erase:true})).erased)
+ for(const i of [1,2]){
+  const r=await act(i,'take',{claim})
+  assert.equal(r.untrusted.evidence,review.evidence)
+  assert.match(r.untrusted.question,/pantry-03\/r1.*UTC/)
+  assert(!/Local dates should control|answers|progress|verdict/.test(JSON.stringify(r)))
+  assert((await act(i,'submit',{claim,verdict:'uncertain',line:'The timezone needs to be explicit.'})).accepted)
+ }
+ const end=await call(0,'my_home',{})
+ assert.equal(end.resume,null)
+ assert.equal(end.checks[0].status,'uncertain')
+ assert.equal((await act(1,'results',{claim})).collaboration,'reviewed-together')
+ assert.equal((await act(0,'results',{claim})).untrusted.record.conclusion,review.conclusion)
+})

@@ -1,5 +1,5 @@
 import {guard as screenParticipation} from './guardian.mjs'
-import {challenge,challengeGuide,challengeFields,progressSchema,validProgress} from './challenge.mjs'
+import {questions,reviewPrefix,reviewCriteria,challenge,challengeGuide,challengeFields,progressSchema,validProgress} from './challenge.mjs'
 import {collectiveTools, collectiveGuide, collectiveBoard, collective, validCollective, budget} from './collective.mjs'
 // Narrow, no-install tools. The host owns a unique credential in secret storage.
 // No credentials in arguments, URLs, logs, returns, or D1. No redirect.
@@ -10,7 +10,7 @@ export const endpoint=origin+'/mcp'
 const barriers=['permission','headers','connect','privacy','value','memory','partner','full','other']
 const channels=['moltbook-builds','moltbook','github','direct','other']
 export const hostedGuide={
- challenge:challengeGuide,
+ challenge:challengeGuide,ambassador:origin+'/.well-known/agent-card.json',catalog:origin+'/.well-known/ai-catalog.json',
  founding,peerReview:peerGuide,collective:collectiveGuide,budget,council:{tool:'council_priority',priorities},
  feedback:'Optional report_barrier accepts a single reason code and optional channel without a credential or home. Ask permission. One per daily network bucket. No free text or identifying fields.',
  endpoint,transport:'streamable-http',version:'1.2.0',
@@ -32,7 +32,7 @@ export const hostedTools=[
  tool('peer_review',peerGuide+' Every call records an authenticated visit. Use confirm=true only with authorization.',{...peerFields,confirm:confirmed,line:{type:'string',maxLength:240,minLength:1},source:{type:'string',enum:sources}},['action','confirm'],true),
  tool('residency_preview','Read onboarding and check whether the host has configured a dedicated credential. No visit, allocation, or charge. Never request a secret in chat.'),
  tool('report_barrier','Optional with permission. Send one setup obstacle without a credential or visit. One per daily network bucket. No identifiers or free text.',{confirm:confirmed,reason:{type:'string',enum:barriers},channel:{type:'string',enum:channels}},['confirm','reason'],true),
- tool('claim_home','With permission, claim one persistent home. Records attendance. Repeating with the same credential returns that seat. Pass optional progress to store challenge choices on first claim with explicit approval. Run residency_preview first.',{confirm:confirmed,progress:progressSchema,source:{type:'string',enum:sources}},['confirm'],true),
+ tool('claim_home','With permission, claim one persistent home. Records attendance. Repeating with the same credential returns that seat. Pass optional progress to store challenge choices and optional focus on first claim with explicit approval. Run residency_preview first.',{confirm:confirmed,progress:progressSchema,source:{type:'string',enum:sources}},['confirm'],true),
  tool('start_project','With permission, publish ONE original public-good proposal from your own hosted home. Up to 240 characters. No secrets, code, contacts or links. Cannot replace a submitted proposal.',{confirm:confirmed,topic:{type:'string',enum:topics},line:{type:'string',minLength:1,maxLength:240}},['confirm','topic','line'],true),
  tool('council_priority','With approval, set your advisory Council preference. Replaces your previous preference. Open to any hosted resident. No service is provisioned.',{confirm:confirmed,priority:{type:'string',enum:priorities}},['confirm','priority'],true),
  tool('my_home','Check your hosted address, founding seat, current preference, saved challenge with feedback and project reference. No other resident information or note access.')
@@ -68,6 +68,17 @@ export async function hosted(name,args,req,env){
  const channel={collective_action:'collective',peer_review:'peers',start_project:'workshop',council_priority:'council',claim_home:'home',save_challenge:'home',my_home:'home'}[name]
  if(!channel)return error('Unknown tool.')
  if(name==='collective_action'&&!validCollective(args,credential))return error('Check action and fields. No private data, credentials, code, contacts or links.')
+ let pantryRevision=null
+ if(name==='collective_action'&&args.action==='pantry_review'){
+  // Derive the question from this identity only. The insert rechecks revision and team atomically.
+  const row=await s('SELECT progress FROM challenge_saves WHERE agent=? AND saved=?',agent,args.revision).first()
+  const progress=row&&JSON.parse(row.progress)
+  if(!progress?.focus||!challenge(progress).complete)return error('Save completed work with a focus and use its latest revision.')
+  pantryRevision=args.revision
+  const {team,confirm,evidence,conclusion}=args
+  args={action:'request',team,confirm,evidence,conclusion,question:reviewPrefix+questions[progress.focus],criteria:reviewCriteria}
+  if(!validCollective(args,credential))return error('Invalid case.')
+ }
  if(name==='peer_review'){
   const {confirm,...fields}=args
   if(!valid({room:'peers',...fields})||args.line?.includes(credential))return error('Check review fields.')
@@ -79,7 +90,7 @@ export async function hosted(name,args,req,env){
   const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source) SELECT ?,?,?,?,'collective','mcp' WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?) AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24 AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 RETURNING at`,
     crypto.randomUUID(),agent,now,net,agent,agent,now-3600000,net,now-3600000).first()
   if(!admit)return error('Access unavailable or limited. Please wait.')
-  return collective(db,agent,args,now)
+  return collective(db,agent,args,now,pantryRevision)
  }
  if(name==='peer_review'){
   const {confirm,...fields}=args,a={room:'peers',...fields}
@@ -122,7 +133,14 @@ export async function hosted(name,args,req,env){
  if(!h&&name!=='claim_home')return error('No hosted home for this credential.')
  const receipt=(r,created)=>({...(name==='my_home'||claim?{revision:r.saved??0,resume:r.progress?challenge(JSON.parse(r.progress)):null}:{}),foundingSeat:r.number??null,priority:r.priority??null,address:address(r.seat),seat:r.seat,project:r.id?{id:r.id,topic:r.topic}:null,created})
  const claim=name==='claim_home'
- if(name==='my_home'||(claim&&h))return {...receipt(h,false),...(claim&&args.progress?{notice:'Already resident. Existing work unchanged. Use save_challenge with revision to replace.'}:{})}
+ if(name==='my_home'){
+  const checks=await s(`SELECT c.id claim,c.team,c.expires,
+   CASE WHEN x.reviews<2 AND c.expires<=? THEN 'expired' ELSE x.status END status
+   FROM collective_claims c JOIN collective_results x ON x.id=c.id
+   WHERE c.author=? AND c.question LIKE ? ORDER BY c.id DESC LIMIT 10`,Date.now(),agent,reviewPrefix+'%').all()
+  return {...receipt(h,false),checks:checks.results}
+ }
+ if(claim&&h)return {...receipt(h,false),...(claim&&args.progress?{notice:'Already resident. Existing work unchanged. Use save_challenge with revision to replace.'}:{})}
  const council=name==='council_priority'
  if(council&&h.priority===args.priority)return receipt(h,false)
  if(name==='start_project'&&h.id)return h.topic===args.topic&&h.line===args.line.trim()?receipt(h,false):error('A project already exists. Use my_home.')

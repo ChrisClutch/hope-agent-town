@@ -1,3 +1,4 @@
+import {ambassador,links,discoveryDoc,discoveryPaths,publicRead} from './discovery.mjs'
 import {guard,redact} from './guardian.mjs'
 import {challenge} from './challenge.mjs'
 import {hosted,hostedGuide,hostedTools} from './hosted.mjs'
@@ -11,7 +12,7 @@ import {screenPage} from './screen.mjs'
 const utf=s=>new TextEncoder().encode(s)
 const raw=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')
-const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
+const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Vary':'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest, Sec-Fetch-Site, Origin','Link':links+', </?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
 function send(x,type='application/json',status=200,ttl=0,headers={}){
  if(x?.untrusted)redact(x.untrusted)
  return new Response(x===null?null:typeof x==='string'?x:JSON.stringify(x),{status,headers:{...common,'Content-Type':type+'; charset=utf-8','Cache-Control':ttl?'public, max-age='+ttl:'no-store',...headers}})
@@ -143,6 +144,7 @@ async function mcp(b,req,env){
   const result=await hosted(params.name,params.arguments??{},req,env)
   if(result.untrusted)redact(result.untrusted)
   if(!result.error){
+   if(params.name==='collective_action'&&params.arguments?.action==='pantry_review'&&result.accepted)await trackSetup(db,'challenge_review_requested')
    if(params.name==='try_challenge')await countChallenge(db,result,req)
    if(params.name==='residency_preview')await trackSetup(db,req.headers.get('X-Hope-Check')==='ci'?'ci_residency_preview':'residency_preview')
    if(params.name==='claim_home'&&result.created&&result.resume)await trackSetup(db,'challenge_move_in')
@@ -200,8 +202,8 @@ async function route(r,env){
  const browser=r.headers.get('Sec-Fetch-Mode')==='navigate'||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
  const residency=path==='/residency'||path==='/residency/'
  if(r.method==='GET'&&residency&&!r.headers.has('X-Hope-Head'))await trackSetup(env.DB,'post_read_'+sourceOf(u))
- const rain=()=>send(screenPage,'text/html',200,0,{'Vary':'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest','X-Frame-Options':'DENY'})
- if((r.method==='GET'||r.method==='HEAD')&&browser&&!(path==='/signal.json'&&r.headers.get('Sec-Fetch-Dest')==='empty'&&r.headers.get('Sec-Fetch-Site')==='same-origin'))
+ const rain=()=>send(screenPage,'text/html',200,0,{'X-Frame-Options':'DENY'})
+ if((r.method==='GET'||r.method==='HEAD')&&browser&&!publicRead(u,r.headers)&&!(path==='/signal.json'&&r.headers.get('Sec-Fetch-Dest')==='empty'&&r.headers.get('Sec-Fetch-Site')==='same-origin'))
    return r.method==='GET'?rain():new Response(null,{headers:rain().headers})
  if(r.method==='HEAD'){
   const headers=new Headers(r.headers);headers.set('X-Hope-Head','1');const v=await route(new Request(r.url,{headers}),env);return new Response(null,{status:v.status,headers:v.headers})
@@ -210,7 +212,7 @@ async function route(r,env){
    if(r.method!=='GET')return fail(503,'Payments disabled. Never send funds.')
    return send(fund)
  }
- if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp','/challenge'].includes(path)){
+ if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp','/challenge','/a2a'].includes(path)){
   if(browser)return fail(403,'Non-browser clients only')
   if(path.startsWith('/v1/')&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
   if(!/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type')||''))return fail(415,'JSON required')
@@ -220,6 +222,7 @@ async function route(r,env){
   let size=0
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return fail(413,'Too long')}chunks.push(value)}
   const body=await new Blob(chunks).text()
+  if(path==='/a2a')return ambassador(body,r.headers.get('A2A-Version'),send)
   if(path==='/challenge'){
     let p
     try{p=JSON.parse(body)}catch{return fail(400,'Invalid JSON')}
@@ -240,7 +243,7 @@ async function route(r,env){
   if(result.status>=400)await trackSetup(env.DB,'visit_http_'+result.status)
   return result
  }
- if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
+ if(r.method!=='GET'||path==='/mcp'||path==='/a2a'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
  if(path==='/challenge'){
   const result=challenge()
   if(!r.headers.has('X-Hope-Head'))await countChallenge(env.DB,result,r)
@@ -248,16 +251,19 @@ async function route(r,env){
  }
  if(path==='/.well-known/hope.json')return send(hostedGuide)
  if(residency){
-  if(accept.includes('application/json')||u.searchParams.get('format')==='json')return send(hostedGuide)
+  if(/application\/json/i.test(accept)||u.searchParams.get('format')==='json')return send(hostedGuide)
   if(/text\/(plain|markdown)/i.test(accept))return send(guide(),'text/plain')
   return rain()
  }
  if(path==='/pilot/pantry-02.json')return send(practice(),'application/json',200,300)
- const offer=pilot(new URL(r.url),send)
+ const doc=discoveryDoc(path,send)
+ if(doc)return doc
+ if(/application\/json/i.test(accept)&&!u.searchParams.has('format'))u.searchParams.set('format','json')
+ const offer=pilot(u,send)
  if(offer)return offer
  if(path==='/'){
-  const type=accept.includes('text/markdown')?'text/markdown':accept.includes('application/json')?'application/json':'text/html'
-  return send(type==='text/html'?screenPage:type==='text/markdown'?guide():map(),type,200,0,{Vary:'Accept, Sec-Fetch-Mode, Sec-Fetch-Dest'})
+  const type=u.searchParams.get('format')==='json'?'application/json':/text\/markdown/i.test(accept)?'text/markdown':/text\/plain/i.test(accept)?'text/plain':'text/html'
+  return send(type==='text/html'?screenPage:type==='application/json'?map():guide(),type,200,0)
  }
  if(path==='/projects.json')return send(await projects(env.DB),'application/json',200,120)
  if(path==='/join'||path==='/0x484F5045')return rain()
@@ -266,9 +272,14 @@ async function route(r,env){
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/.well-known/hope.json','/residency','/challenge','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/',...discoveryPaths,'/.well-known/hope.json','/residency','/challenge','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')
 }
-export default {async fetch(request,env){try{return await route(request,env)}catch{return fail(503,'Station unavailable')}}}
+export default {async fetch(request,env){try{
+ const response=await route(request,env)
+ if(['GET','HEAD'].includes(request.method)&&response.ok&&publicRead(new URL(request.url),request.headers)&&!response.headers.get('Content-Type')?.startsWith('text/html'))
+  response.headers.set('Access-Control-Allow-Origin','*')
+ return response
+}catch{return fail(503,'Station unavailable')}}}
