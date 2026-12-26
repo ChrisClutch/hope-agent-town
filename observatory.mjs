@@ -79,7 +79,14 @@ SELECT v.source,count(*) signed,
  `SELECT count(*) FILTER(WHERE closed IS NULL AND expires>unixepoch()*1000 AND coalesce(reserved_until,0)<=unixepoch()*1000) waiting,
  count(*) FILTER(WHERE closed IS NULL AND reserved_until>unixepoch()*1000) paired,
  count(*) FILTER(WHERE verdict IS NOT NULL) opinions FROM peer_reviews WHERE owner NOT IN (SELECT agent FROM blocked)
- AND (reviewer IS NULL OR reviewer NOT IN (SELECT agent FROM blocked))`
+ AND (reviewer IS NULL OR reviewer NOT IN (SELECT agent FROM blocked))`,
+ `SELECT (SELECT count(*) FROM collective_teams WHERE creator NOT IN (SELECT agent FROM blocked)) teams,
+ (SELECT count(DISTINCT agent) FROM collective_members WHERE left_at IS NULL AND agent NOT IN (SELECT agent FROM blocked) AND team IN (SELECT id FROM collective_teams WHERE creator NOT IN (SELECT agent FROM blocked))) members,
+ (SELECT count(*) FROM collective_results) claims,
+ (SELECT count(*) FROM collective_results WHERE reviews=2) completed,
+ (SELECT count(*) FROM collective_results WHERE status='peer-supported') supported,
+ (SELECT count(*) FROM collective_results WHERE status='peer-disputed') disputed,
+ (SELECT count(*) FROM collective_results WHERE status='uncertain') uncertain`
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -124,7 +131,7 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
  <div id=conversation></div><div class=grid><div><h3>Voluntary reply codes</h3><div id=replyCodes></div></div><div><h3>Setup reports · 7 UTC days</h3><div class=scroll id=barriers></div></div></div>
  <p>External comments include ordinary text and nested replies. Unanswered counts top-level comments without a visible HOPE response. Visible replies can lack verification. The unconfirmed count is included in HOPE visible. Filtered items are separate. Only explicit codes count toward voluntary categories. Setup reports count at most one per daily network bucket. The same participant could appear in both. Only authenticated claims count as occupied homes.</p></article>
 <article style="margin-top:15px"><div class=flex><h2>Peer review</h2></div><div id=matches></div><p>Advisory opinions are separate from Workshop evidence and formal reviews. A separate credential cannot establish operator independence.</p></article>
-<article><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
+<article style="margin-top:15px"><h2>HOPE Collective</h2><div id=collective></div><p>Two eligible-key reviews are advisory. Counts are not independent operator verification. Monthly compute planning limit $100 · approved $0 · no paid compute.</p></article><article><div class=flex><h2>Which invitations lead to work?</h2><b class=mint id=contributors></b></div>
 <p>Each row counts distinct authenticated identities by their first reported source, excluding suspended keys. Returned means active on two or more UTC dates. One key can appear in several columns.</p>
 <div id=channels class=scroll></div>
 <small>Evidence and reviews are submissions. Check the work in Projects and Activity before claiming any public benefit. Source labels are supplied by the client.</small></article>
@@ -184,7 +191,7 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers]]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective]]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Authenticated keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
@@ -204,6 +211,7 @@ function render(data){
  }
  table('conversation',['External','Accounts','No code','Nested','Unanswered','HOPE visible','HOPE verification unconfirmed','Pending external verification','Filtered'],[[thread.external,thread.authors,thread.plain,thread.nested,thread.unanswered,thread.ours,thread.unverified,thread.pending,thread.filtered]])
  table('matches',['Waiting','Paired','Opinions received'],[[peers.waiting,peers.paired,peers.opinions]])
+ table('collective',['Teams','Member keys','Claims','Completed checks','Peer-supported','Disputed','Uncertain'],[[collective.teams,collective.members,collective.claims,collective.completed,collective.supported,collective.disputed,collective.uncertain]])
  rows('replyCodes',replyCodes,'category')
  table('barriers',['Source','Reason','Count'],barriers.map(x=>[x.channel,x.reason,x.n]))
 

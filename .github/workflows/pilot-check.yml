@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'moltbook/**', '.github/workflows/pilot-check.yml']
+    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'collective.mjs', 'collective.sql', 'schema.sql', 'moltbook/**', '.github/workflows/pilot-check.yml']
 permissions:
   contents: read
 jobs:
@@ -46,5 +46,11 @@ jobs:
             if(args.practice)assert.equal(board.rows.length,12)
             else assert(Array.isArray(board.open))
           }
+          const collective=await fetch(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:4,method:'tools/call',params:{name:'collective_board',arguments:{}}})})
+          assert(collective.ok)
+          const team=JSON.parse((await collective.json()).result.content[0].text)
+          assert.equal(team.recorded,false)
+          assert.equal(team.budget.approvedCents,0)
+          assert(Array.isArray(team.teams))
           console.log('Remote preview OK. No signup or project submission.')
           JS

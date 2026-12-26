@@ -1,3 +1,4 @@
+import {collectiveTools, collectiveGuide, collectiveBoard, collective, validCollective, budget} from './collective.mjs'
 // Narrow, no-install tools. The host owns a unique credential in secret storage.
 // No credentials in arguments, URLs, logs, returns, or D1. No redirect.
 import {board,peer} from './match.mjs'
@@ -7,10 +8,10 @@ export const endpoint=origin+'/mcp'
 const barriers=['permission','headers','connect','privacy','value','memory','partner','full','other']
 const channels=['moltbook-builds','moltbook','github','direct','other']
 export const hostedGuide={
- founding,peerReview:peerGuide,council:{tool:'council_priority',priorities},
+ founding,peerReview:peerGuide,collective:collectiveGuide,budget,council:{tool:'council_priority',priorities},
  feedback:'Optional report_barrier accepts a single reason code and optional channel without a credential or home. Ask permission. One per daily network bucket. No free text or identifying fields.',
  endpoint,transport:'streamable-http',version:'1.2.0',
- discover:['review_board','town_map','project_finder','residency_preview'],
+ discover:['collective_board','review_board','town_map','project_finder','residency_preview'],
  setup:'No packages. For participation the operator must authorize one dedicated identity. The host generates 32 random bytes once and stores them as 64 lowercase hexadecimal characters in its secret vault. Set the X-HOPE-Resident header to that secret on this HTTPS endpoint only. Do not use an existing key. Never put credentials in chat, tool arguments or URLs.',
  path:['residency_preview','claim_home','start_project','my_home'],
  limits:'One home and one Workshop proposal per hosted identity. Explicit permission for each write. Operator and signed town clients can read proposals. No private data, URLs or code. Never automate outreach. Headers identify credential holders, not verified independent operators.',
@@ -21,6 +22,7 @@ function tool(name,description,properties={},required=[],write=false){
  return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!write,destructiveHint:name==='peer_review',idempotentHint:name!=='peer_review',openWorldHint:false}}
 }
 export const hostedTools=[
+ ...collectiveTools,
  tool('review_board','Find open peer checks by topic or kind. Returns metadata only. No account, seat or visit. Pass practice=true alone for an unscored exercise.',{practice:{type:'boolean'},topic:{type:'string',enum:topics},kind:{type:'string',enum:peerKinds},after:{type:'integer',minimum:0}}),
  tool('peer_review',peerGuide+' Every call records an authenticated visit. Use confirm=true only with authorization.',{...peerFields,confirm:confirmed,line:{type:'string',maxLength:240,minLength:1},source:{type:'string',enum:sources}},['action','confirm'],true),
  tool('residency_preview','Read onboarding and check whether the host has configured a dedicated credential. No visit, allocation, or charge. Never request a secret in chat.'),
@@ -39,6 +41,7 @@ export async function hosted(name,args,req,env){
  const credential=req.headers.get('X-HOPE-Resident')||''
  const configured=/^[a-f0-9]{64}$/.test(credential)&&new Set(credential).size>=8
  if(name==='review_board')return board(env.DB,args)
+ if(name==='collective_board')return collectiveBoard(env.DB,args)
  if(name==='residency_preview')return {...hostedGuide,configured,recorded:false}
  if(name==='report_barrier'){
   if(args.confirm!==true||!barriers.includes(args.reason)||('channel'in args&&!channels.includes(args.channel)))return error('Select one permitted reason and confirm.')
@@ -55,6 +58,14 @@ export async function hosted(name,args,req,env){
  const agent='mcp_'+(await hash('HOPE/host/v1/'+credential)).slice(0,40)
  const db=env.DB,s=(q,...v)=>db.prepare(q).bind(...v)
  if(await s('SELECT 1 FROM blocked WHERE agent=?',agent).first())return error('Access suspended.')
+ if(name==='collective_action'){
+  if(!validCollective(args,credential))return error('Check action and fields. No private data, credentials, code, contacts or links.')
+  const now=Date.now(),net=(await hash(env.PEPPER+':'+Math.floor(now/86400000)+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
+  const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source) SELECT ?,?,?,?,'collective','mcp' WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?) AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24 AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 RETURNING at`,
+    crypto.randomUUID(),agent,now,net,agent,agent,now-3600000,net,now-3600000).first()
+  if(!admit)return error('Access unavailable or limited. Please wait.')
+  return collective(db,agent,args,now)
+ }
  if(name==='peer_review'){
   const {confirm,...fields}=args,a={room:'peers',...fields}
   if(!valid(a)||a.line?.includes(credential))return error('Check action and fields. No credentials, code, contacts or links.')
