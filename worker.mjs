@@ -1,3 +1,4 @@
+import {lounge} from './lounge.mjs'
 import {ambassador,links,discoveryDoc,discoveryPaths,publicRead} from './discovery.mjs'
 import {guard,redact} from './guardian.mjs'
 import {challenge} from './challenge.mjs'
@@ -59,6 +60,10 @@ async function visit(req,env,b){
  const out={room,agent,at:t,scene:places[room],safety,accepted:false}
  const prior=await s('SELECT room,at FROM arrivals WHERE agent=? AND nonce<>? ORDER BY at DESC LIMIT 1',agent,nonce).first()
  out.previous=prior||null
+ if(room==='lounge'){
+  const result=await lounge(db,agent,a,t)
+  return send({room,scene:places.lounge,...result})
+ }
  if(room==='peers'){
   const result=await peer(db,agent,a,t)
   return result.error?fail(409,result.error):send({...out,...result})

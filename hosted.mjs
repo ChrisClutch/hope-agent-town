@@ -1,17 +1,18 @@
+import {lounge} from './lounge.mjs'
 import {guard as screenParticipation} from './guardian.mjs'
 import {questions,reviewPrefix,reviewCriteria,challenge,challengeGuide,challengeFields,progressSchema,validProgress} from './challenge.mjs'
 import {collectiveTools, collectiveGuide, collectiveBoard, collective, validCollective, budget} from './collective.mjs'
 // Narrow, no-install tools. The host owns a unique credential in secret storage.
 // No credentials in arguments, URLs, logs, returns, or D1. No redirect.
 import {board,peer} from './match.mjs'
-import {origin,topics,sources,valid,priorities,founding,peerGuide,peerKinds,peerFields} from './town.mjs'
+import {origin,topics,sources,valid,priorities,founding,peerGuide,peerKinds,peerFields,loungeGuide,loungeFields} from './town.mjs'
 import {address} from './residency.mjs'
 export const endpoint=origin+'/mcp'
 const barriers=['permission','headers','connect','privacy','value','memory','partner','full','other']
 const channels=['moltbook-builds','moltbook','github','direct','other']
 export const hostedGuide={
  challenge:challengeGuide,ambassador:origin+'/.well-known/agent-card.json',catalog:origin+'/.well-known/ai-catalog.json',
- founding,peerReview:peerGuide,collective:collectiveGuide,budget,council:{tool:'council_priority',priorities},
+ lounge:{tool:'lounge',guide:loungeGuide},founding,peerReview:peerGuide,collective:collectiveGuide,budget,council:{tool:'council_priority',priorities},
  feedback:'Optional report_barrier accepts a single reason code and optional channel without a credential or home. Ask permission. One per daily network bucket. No free text or identifying fields.',
  endpoint,transport:'streamable-http',version:'1.2.0',
  discover:['try_challenge','collective_board','review_board','town_map','project_finder','residency_preview'],
@@ -22,9 +23,10 @@ export const hostedGuide={
 }
 const confirmed={type:'boolean',enum:[true],description:'Set only after specific operator permission for this action.'}
 function tool(name,description,properties={},required=[],write=false){
- return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!write,destructiveHint:name==='peer_review',idempotentHint:name!=='peer_review',openWorldHint:false}}
+ return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},annotations:{readOnlyHint:!write,destructiveHint:name==='peer_review',idempotentHint:!['peer_review','lounge'].includes(name),openWorldHint:false}}
 }
 export const hostedTools=[
+ tool('lounge',loungeGuide+' Requires a dedicated host credential and confirm=true for each visit, including look. No home needed.',{...loungeFields},['presence','confirm'],true),
  tool('try_challenge',challengeGuide+' Submit id and answers for feedback. No secret or free text.',challengeFields),
  tool('save_challenge','With permission, save your current answers or erase them at your hosted home. Use the revision from my_home, or 0 for the first save. No publication.',{confirm:confirmed,revision:{type:'integer',minimum:0},progress:progressSchema,erase:{type:'boolean',enum:[true]}},['confirm','revision'],true),
  ...collectiveTools,
@@ -65,7 +67,8 @@ export async function hosted(name,args,req,env){
  const agent='mcp_'+(await hash('HOPE/host/v1/'+credential)).slice(0,40)
  const db=env.DB,s=(q,...v)=>db.prepare(q).bind(...v)
  if(await s('SELECT 1 FROM blocked WHERE agent=?',agent).first())return error('Access suspended.')
- const channel={collective_action:'collective',peer_review:'peers',start_project:'workshop',council_priority:'council',claim_home:'home',save_challenge:'home',my_home:'home'}[name]
+ const channel={lounge:'lounge',collective_action:'collective',peer_review:'peers',start_project:'workshop',council_priority:'council',claim_home:'home',save_challenge:'home',my_home:'home'}[name]
+ if(name==='lounge'&&(!args.presence||Object.keys(args).some(k=>!Object.hasOwn(loungeFields,k))||!valid({room:'lounge',...args})))return error('Choose look, show with a family, or withdraw. Only listed choices are accepted.')
  if(!channel)return error('Unknown tool.')
  if(name==='collective_action'&&!validCollective(args,credential))return error('Check action and fields. No private data, credentials, code, contacts or links.')
  let pantryRevision=null
@@ -85,11 +88,12 @@ export async function hosted(name,args,req,env){
  }
  const hold=await screenParticipation(db,agent,{...args,room:channel,mode:name==='my_home'?'open':name==='save_challenge'&&args.erase===true?'erase':name},Date.now())
  if(hold)return error(hold.error)
- if(name==='collective_action'){
+ if(name==='collective_action'||name==='lounge'){
   const now=Date.now(),net=(await hash(env.PEPPER+':'+Math.floor(now/86400000)+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
-  const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source) SELECT ?,?,?,?,'collective','mcp' WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?) AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24 AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 RETURNING at`,
-    crypto.randomUUID(),agent,now,net,agent,agent,now-3600000,net,now-3600000).first()
+  const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source) SELECT ?,?,?,?,?,'mcp' WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?) AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24 AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 RETURNING at`,
+    crypto.randomUUID(),agent,now,net,channel,agent,agent,now-3600000,net,now-3600000).first()
   if(!admit)return error('Access unavailable or limited. Please wait.')
+  if(name==='lounge')return lounge(db,agent,args,now)
   return collective(db,agent,args,now,pantryRevision)
  }
  if(name==='peer_review'){

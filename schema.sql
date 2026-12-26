@@ -173,3 +173,9 @@ CREATE VIEW IF NOT EXISTS guardian_credit AS
 CREATE INDEX IF NOT EXISTS guardian_pairs ON peer_reviews(reviewer,owner,closed);
 CREATE INDEX IF NOT EXISTS guardian_checks ON collective_reviews(reviewer,submitted);
 CREATE INDEX IF NOT EXISTS guardian_votes ON entries(target,room,at);
+-- Voluntary, temporary presence. No history of labels or location lookup.
+CREATE TABLE IF NOT EXISTS lounge_presence (
+ agent TEXT PRIMARY KEY NOT NULL, family TEXT NOT NULL, region TEXT, role TEXT NOT NULL,
+ expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lounge_expiry ON lounge_presence(expires);

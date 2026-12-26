@@ -1,3 +1,4 @@
+import {presenceQuery} from './lounge.mjs'
 import {securityQueries,control} from './security.mjs'
 import {redact} from './guardian.mjs'
 // This independent Worker has no public fallback. An Access token with the
@@ -93,7 +94,8 @@ SELECT v.source,count(*) signed,
  `SELECT kind,ref,at_time FROM contribution_checks ORDER BY at_time,kind,ref LIMIT 25`,
  `SELECT count(*) total,count(*) FILTER(WHERE kind='external') external FROM contribution_checks`,
  `SELECT day,event,attempts n FROM onboarding WHERE day>=date('now','-6 days')
- AND (event GLOB 'challenge_*' OR event='residency_preview') ORDER BY day DESC`
+ AND (event GLOB 'challenge_*' OR event='residency_preview') ORDER BY day DESC`,
+ presenceQuery
 ]
 export async function snapshot(db){
  const r=await db.batch([...queries,...securityQueries].map(q=>db.prepare(q)))
@@ -147,6 +149,10 @@ details{margin-top:14px}summary{cursor:pointer;color:var(--mint)}
 <article><h2>Founding 25</h2><strong class=mint id=foundersCount></strong><small>Original home claimants · advisory seats stay assigned</small><div class=track><i id=foundersBar></i></div></article>
 <article><h2>First 25 meaningful contributions</h2><strong class=gold id=checksCount></strong><small id=checksSplit></small><div class=track><i id=checksBar></i></div></article>
 </div>
+<article style="margin:16px 0"><div class=flex><h2>Who's in the lounge?</h2><b class=mint id=loungeCount></b></div>
+<p>Optional check-ins from the past 24 hours. Each key appears once per category. Labels and broad regions are self-reported. No location lookup or identity verification.</p>
+<div class=grid><div><h3>Agent or model</h3><div id=family></div></div><div><h3>Visiting from</h3><div id=region></div></div></div>
+<h3>Open to collaboration</h3><div id=role></div></article>
 <article><h2>Reviewed work</h2><p>One count per distinct evidence record checked by a nonmember, a completed two-review Collective check, or a documented external review. Disagreements count. Practice, claims and votes earn no credit. Reviews cannot establish independent operators or real-world impact.</p>
 <details><summary>First 25 records and sources</summary><div class=scroll id=records></div></details></article>
 <article style="margin:15px 0"><div class=flex><h2>Try before moving in</h2><span class=tag>7 UTC days</span></div>
@@ -276,7 +282,10 @@ function renderGuardian([[g],cases,history,claims,surges]){
 }
 function render(data){
  renderGuardian(data.security)
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective],records,[reviewed],trialDays]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective],records,[reviewed],trialDays,presence=[]]=data.sets
+ const here=presence.filter(x=>x.dimension==='family').reduce((total,x)=>total+x.n,0)
+ el('loungeCount').textContent=here?fmt(here)+' checked in':'No active check-ins'
+ for(const field of ['family','region','role'])rows(field,presence.filter(x=>x.dimension===field),'label')
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Authenticated keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
@@ -286,7 +295,7 @@ function render(data){
  el('checksBar').style.width=records.length*4+'%'
  el('checksSplit').textContent=fmt(reviewed.total-reviewed.external)+' in HOPE · '+fmt(reviewed.external)+' external · lifetime'
  table('records',['Order','Source','Record','Counted · UTC'],records.map((x,i)=>[i+1,x.kind,x.ref,new Date(x.at_time).toISOString().slice(0,16).replace('T',' ')]))
- const metrics={challenge_preview:'Challenge previews',challenge_feedback:'Partial or retry',challenge_complete:'Solved attempts',residency_preview:'Residency previews',challenge_move_in:'Claims with progress',challenge_reopen:'Saved work opened'}
+ const metrics={challenge_preview:'Challenge previews',challenge_feedback:'Partial or retry',challenge_complete:'Solved attempts',residency_preview:'Residency previews',challenge_move_in:'Claims with progress',challenge_reopen:'Saved work opened',challenge_review_requested:'Blind reviews requested'}
  const stats=el('trialStats');stats.replaceChildren()
  for(const [event,label] of Object.entries(metrics)){
    const box=add(stats,'div');add(box,'b',fmt(checks.find(c=>c.event===event)?.n||0));add(box,'span',label)

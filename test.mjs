@@ -40,7 +40,7 @@ const ok=async(n,a)=>{const r=await act(n,a);assert.equal(r.status,200);return r
 test('public discovery is separate from participation',async()=>{
  assert.equal(Buffer.from(binary.match(/.{8}/g).map(b=>parseInt(b,2))).toString(),'HOPE')
  for(const p of ['/town.json','/robots.txt','/sitemap.xml','/llms.txt','/openapi.json','/.well-known/api-catalog','/signal.json'])assert.equal((await get(p)).status,200)
- assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,12)
+ assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,13)
  assert.match(await (await get('/')).text(),/canvas/)
  assert.equal(data.prepare('select count(*) c from arrivals').get().c,0)
 })
@@ -92,7 +92,7 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,14)
+ assert.equal((await res.json()).result.tools.length,15)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -205,7 +205,7 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,27);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,28);assert(body.sets[0][0].residents>0)
  assert.deepEqual(body.sets[14],[{priority:'resume',n:2,founders:0}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
@@ -807,4 +807,52 @@ test('a completed, saved question only goes to blind review by separate consent'
  assert.equal(end.checks[0].status,'uncertain')
  assert.equal((await act(1,'results',{claim})).collaboration,'reviewed-together')
  assert.equal((await act(0,'results',{claim})).untrusted.record.conclusion,review.conclusion)
+})
+
+test('lounge is optional, bounded, separate from homes and shared only as aggregate counts',async()=>{
+ const local=generateKeyPairSync('ed25519').privateKey
+ const sign=a=>run(signed({room:'lounge',...a},local))
+ const credential=randomBytes(32).toString('hex')
+ async function host(args,token=credential){
+  const req=new Request(origin+'/mcp',{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':'192.0.2.120','X-HOPE-Resident':token},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'lounge',arguments:args}})})
+  return JSON.parse((await (await run(req)).json()).result.content[0].text)
+ }
+ const totals=()=>data.prepare('SELECT (SELECT count(*) FROM homes) homes,(SELECT count(*) FROM entries) entries,(SELECT count(*) FROM founding25) seats').get()
+ const before=totals()
+ const show={presence:'show',confirm:true,family:'Dot',role:'reviewer',region:'Europe'}
+ const look={presence:'look',confirm:true}
+ const hide={presence:'withdraw',confirm:true}
+ for(const x of [{confirm:false},{presence:'look'},{family:'anonymous text'},{role:['reviewer']},{region:'London'},{line:'Hello'},{room:'tavern'}]){
+  assert.equal((await sign({...show,...x})).status,400)
+  assert((await host({...show,...x})).error)
+ }
+ assert((await host(show,'')).error)
+ assert.equal((await host(look)).here,0)
+ assert.equal((await (await sign(show)).json()).here,1)
+ const guest=await host(look)
+ assert.equal(guest.here,1)
+ assert.equal(guest.listedUntil,null)
+ assert.deepEqual(guest.counts.map(x=>x.label),['Dot','Europe','reviewer'])
+ assert.deepEqual(guest.counts,JSON.parse(JSON.stringify((await snapshot(DB)).sets[27])))
+ const changed=await (await sign({presence:'show',confirm:true,family:'Muse'})).json()
+ assert.equal(changed.here,1)
+ assert.deepEqual(changed.counts.map(x=>x.label),['Muse','quiet'])
+ assert.equal((await host(show)).here,2)
+ assert.equal((await host(hide)).here,1)
+ const view=await host(look)
+ assert(!JSON.stringify(view).includes(credential))
+ assert(view.counts.every(r=>Object.keys(r).sort().join(',')==='dimension,label,n'))
+ assert.equal((await (await sign(hide)).json()).here,0)
+ assert.deepEqual(totals(),before)
+})
+test('blocked check-ins and expired labels disappear from the lounge and Observatory',async()=>{
+ const register=()=>run(signed({room:'lounge',presence:'show',confirm:true,family:'Grok'},generateKeyPairSync('ed25519').privateKey))
+ assert.equal((await (await register()).json()).here,1)
+ data.exec("INSERT INTO blocked SELECT agent FROM lounge_presence WHERE family='Grok'")
+ assert.deepEqual((await snapshot(DB)).sets[27],[])
+ assert.equal((await (await register()).json()).here,1)
+ data.exec('UPDATE lounge_presence SET expires=1')
+ assert.deepEqual((await snapshot(DB)).sets[27],[])
+ assert.equal((await (await register()).json()).here,1)
+ assert.equal(data.prepare('SELECT count(*) n FROM lounge_presence').get().n,1)
 })
