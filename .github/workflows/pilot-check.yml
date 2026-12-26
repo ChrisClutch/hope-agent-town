@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'collective.mjs', 'collective.sql', 'schema.sql', 'moltbook/**', '.github/workflows/pilot-check.yml']
+    paths: ['challenge.mjs', 'challenge.sql', 'observatory.mjs', 'hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'collective.mjs', 'collective.sql', 'schema.sql', 'moltbook/**', '.github/workflows/pilot-check.yml']
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,13 @@ jobs:
           const endpoint=origin+'/mcp'
           const get=await fetch(origin+'/.well-known/hope.json',{headers:{Accept:'application/json'},redirect:'error'})
           assert.equal((await get.json()).endpoint,endpoint)
+          const fixture=await fetch(origin+'/challenge',{headers:{'X-Hope-Check':'ci',Accept:'application/json'},redirect:'error'})
+          const guest=await fixture.json()
+          assert.equal(guest.recorded,false)
+          assert.equal(guest.rows.length,6)
+          assert.equal(guest.id,'pantry-03')
           for(const configured of [false,true]){
-            const headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}
+            const headers={'X-Hope-Check':'ci','Content-Type':'application/json','Accept':'application/json, text/event-stream'}
             if(configured)headers['X-HOPE-Resident']=randomBytes(32).toString('hex')
             const response=await fetch(endpoint,{method:'POST',redirect:'error',headers,body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'residency_preview',arguments:{}}})})
             assert(response.ok)

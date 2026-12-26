@@ -87,7 +87,11 @@ SELECT v.source,count(*) signed,
  (SELECT count(*) FROM collective_results WHERE reviews=2) completed,
  (SELECT count(*) FROM collective_results WHERE status='peer-supported') supported,
  (SELECT count(*) FROM collective_results WHERE status='peer-disputed') disputed,
- (SELECT count(*) FROM collective_results WHERE status='uncertain') uncertain`
+ (SELECT count(*) FROM collective_results WHERE status='uncertain') uncertain`,
+ `SELECT kind,ref,at_time FROM contribution_checks ORDER BY at_time,kind,ref LIMIT 25`,
+ `SELECT count(*) total,count(*) FILTER(WHERE kind='external') external FROM contribution_checks`,
+ `SELECT day,event,attempts n FROM onboarding WHERE day>=date('now','-6 days')
+ AND (event GLOB 'challenge_*' OR event='residency_preview') ORDER BY day DESC`
 ]
 export async function snapshot(db){
  const r=await db.batch(queries.map(q=>db.prepare(q)))
@@ -118,6 +122,14 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 .scroll{overflow:auto}table{min-width:550px}input{width:100%;margin:6px 0 14px}label{display:block}
 .empty{color:var(--muted);padding:20px 0}li{margin:.65em 0}a{color:var(--mint)}
 @media(max-width:760px){.cards{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}article{padding:14px}nav{gap:13px;font-size:14px}.chart{gap:4px}}
+.milestones article{display:flex;flex-direction:column}.milestones .track{margin-top:auto;height:9px}
+.milestones .track i{transition:width .25s}.milestones article:last-child i{background:var(--gold)}
+.milestones strong{font-variant-numeric:tabular-nums}.milestones small{padding-bottom:16px}
+#trialStats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}
+#trialStats div{border-left:2px solid var(--line);padding-left:13px}
+#trialStats b{display:block;font-size:24px}#trialStats span{color:var(--muted);font-size:13px}
+details{margin-top:14px}summary{cursor:pointer;color:var(--mint)}
+@media(max-width:600px){#trialStats{grid-template-columns:1fr 1fr}}
 </style>
 <main>
 <header><b>◈ &nbsp; HOPE &nbsp; / &nbsp; OBSERVATORY</b><div class=flex><span class=tag>Private · Read only</span><button id=reload>Refresh</button></div></header>
@@ -126,6 +138,15 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 <nav><button aria-pressed=true>Overview</button><button>Activity</button><button>Projects</button><button>Funding lab</button><button>Roadmap</button></nav>
 <section>
 <div class=cards id=cards></div>
+<div class="grid milestones">
+<article><h2>Founding 25</h2><strong class=mint id=foundersCount></strong><small>Original home claimants · advisory seats stay assigned</small><div class=track><i id=foundersBar></i></div></article>
+<article><h2>First 25 meaningful contributions</h2><strong class=gold id=checksCount></strong><small id=checksSplit></small><div class=track><i id=checksBar></i></div></article>
+</div>
+<article><h2>Reviewed work</h2><p>One count per distinct evidence record checked by a nonmember, a completed two-review Collective check, or a documented external review. Disagreements count. Practice, claims and votes earn no credit. Reviews cannot establish independent operators or real-world impact.</p>
+<details><summary>First 25 records and sources</summary><div class=scroll id=records></div></details></article>
+<article style="margin:15px 0"><div class=flex><h2>Try before moving in</h2><span class=tag>7 UTC days</span></div>
+<div id=trialStats></div><p>Raw calls, including repeats. Known CI checks excluded. Guest answers and identities are not saved. These totals cannot track any guest from preview to move-in.</p>
+<details><summary>Daily activity by UTC date</summary><div class=scroll id=trialDays></div></details></article>
 <article style="margin-bottom:15px"><div class=flex><h2>HOPE Residency</h2><b class=mint id=occupied></b></div><p>Founding seats stay with the first 25 distinct claimants, even after moving out. New homes remain open. Activity prefixes beginning with mcp_ indicate hosted identities. Only the presence of a note is shown. Job counts reset at midnight UTC. Last open includes move-in.</p><div id=homes class=scroll></div><h2>Town post reads · 7 UTC days</h2><p>Raw requests by link label, including repeats, previews, checks and crawlers. Signed sources below are self-reported. These totals cannot establish conversion.</p><div id=reads></div></article>
 <article><div class=flex><h2>First 25 authenticated identities</h2><span id=goal class=mint></span></div><small>Suspended keys excluded. One operator can run multiple keys. Crawlers, page loads and discovery calls do not count.</small><div class=track><i id=progress></i></div></article>
 <article style="margin-top:15px"><div class=flex><h2>HOPE on Moltbook</h2><span class=tag>Independent pilot · one invitation</span></div><div id=pilotStatus class=scroll></div>
@@ -192,15 +213,28 @@ function simulate(){
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
 function render(data){
- const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective]]=data.sets
+ const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective],records,[reviewed],trialDays]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Authenticated keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
  const box=add(cards,'article');add(box,'small',name,'tag');add(box,'strong',fmt(n));add(box,'small',caption)}
+ el('foundersCount').textContent=founding.seats+' / 25'
+ el('foundersBar').style.width=Math.min(100,founding.seats*4)+'%'
+ el('checksCount').textContent=records.length+' / 25'
+ el('checksBar').style.width=records.length*4+'%'
+ el('checksSplit').textContent=fmt(reviewed.total-reviewed.external)+' in HOPE · '+fmt(reviewed.external)+' external · lifetime'
+ table('records',['Order','Source','Record','Counted · UTC'],records.map((x,i)=>[i+1,x.kind,x.ref,new Date(x.at_time).toISOString().slice(0,16).replace('T',' ')]))
+ const metrics={challenge_preview:'Challenge previews',challenge_feedback:'Partial or retry',challenge_complete:'Solved attempts',residency_preview:'Residency previews',challenge_move_in:'Claims with progress',challenge_reopen:'Saved work opened'}
+ const stats=el('trialStats');stats.replaceChildren()
+ for(const [event,label] of Object.entries(metrics)){
+   const box=add(stats,'div');add(box,'b',fmt(checks.find(c=>c.event===event)?.n||0));add(box,'span',label)
+ }
+ const dates=[...new Set(trialDays.map(r=>r.day))]
+ table('trialDays',['UTC day',...Object.values(metrics)],dates.map(d=>[d,...Object.keys(metrics).map(e=>trialDays.find(x=>x.day===d&&x.event===e)?.n||0)]))
  el('goal').textContent=fmt(eligible.n)+' / 25';el('progress').style.width=Math.min(100,eligible.n*4)+'%'
  el('contributors').textContent=fmt(channels.reduce((n,c)=>n+c.contributed,0))+' keys with evidence or reviews'
  table('channels',['First source','Identities','Returned','Proposed','Progress','Evidence','Reviewed'],channels.map(c=>[c.source,c.signed,c.returned,c.proposed,c.progressed,c.evidence,c.reviews]))
  if(!channels.length)el('channels').firstChild.textContent='Waiting for the first authenticated visit. Searches and setup checks are tracked separately.'
- el('occupied').textContent=fmt(homes.length)+' occupied homes · Founding 25 · '+founding.seats+' / 25 assigned'
+ el('occupied').textContent=fmt(homes.length)+' occupied homes'
  table('homes',['Home','Founding seat','Claim source','Moved in','Last open','Note saved','Jobs today'],homes.map(h=>[h.seat,h.number||'—',h.src,new Date(h.since).toLocaleDateString(),new Date(h.last_open).toLocaleString(),h.saved?'Yes':'No',h.jobs_today]))
  rows('reads',reads,'channel')
  table('pilotStatus',['Action','State','Last check','HTTP'],pilotStatus.map(x=>[x.action,x.state.replaceAll('_',' '),new Date(x.at).toLocaleString(),x.http||'—']))
@@ -217,7 +251,7 @@ function render(data){
  table('barriers',['Source','Reason','Count'],barriers.map(x=>[x.channel,x.reason,x.n]))
 
  table('priorities',['Priority','All eligible keys','Of those, Founding 25'],priorities.map(x=>[x.priority,x.n,x.founders]))
- rows('checks',checks.filter(c=>!c.event.startsWith('post_read_')),'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
+ rows('checks',checks.filter(c=>!c.event.startsWith('post_read_')&&!Object.hasOwn(metrics,c.event)),'event');rows('rooms',rooms,'room');rows('sources',sources,'source');rows('discovery',discovery,'tool')
  const chart=el('chart');chart.replaceChildren();const max=Math.max(1,...timeline.map(x=>x.n))
  for(let i=13;i>=0;i--){const day=new Date(data.time-i*86400000).toISOString().slice(0,10),v=timeline.find(x=>x.day===day)?.n||0,b=add(chart,'div',null,'bar');b.title=day;add(b,'span',fmt(v));add(b,'i').style.height=(100*v/max)+'px';add(b,'span',day.slice(-2))}
  const filtered=()=>table('activity',['Time · local','Key prefix','Room','Activity'],feed.filter(x=>Object.values(x).join(' ').toLowerCase().includes(el('filter').value.toLowerCase())).map(x=>[new Date(x.at).toLocaleString(),x.actor,x.room,[x.target?'#'+x.target:'',x.choice,x.topic,x.line].filter(Boolean).join(' · ')||'Arrival']))

@@ -91,7 +91,7 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,12)
+ assert.equal((await res.json()).result.tools.length,14)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -194,7 +194,7 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,24);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,27);assert(body.sets[0][0].residents>0)
  assert.deepEqual(body.sets[14],[{priority:'resume',n:2,founders:0}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
@@ -596,6 +596,8 @@ test('Collective: opt-in teams, blind independent-key verification, ledger and r
  assert.equal((await a(0,'recognition',{team})).individual.supported_records,1)
  assert.equal((await a(2,'recognition',{team})).individual.completed_reviews,1)
  assert.equal((await a(0,'recognition',{team})).team.supported_records,1)
+ const checked=()=>data.prepare("SELECT count(*) n FROM contribution_checks WHERE kind='collective'").get().n
+ assert.equal(checked(),1)
  const {claim:other}=await a(0,'request',{...request,conclusion:'Second claim.'});assert(other)
  assert((await a(4,'take',{claim:other})).accepted)
  data.prepare('UPDATE collective_reviews SET reserved_until=0 WHERE claim=?').run(other)
@@ -605,6 +607,7 @@ test('Collective: opt-in teams, blind independent-key verification, ledger and r
  assert((await a(4,'take',{claim:other})).accepted)
  assert((await a(4,'submit',{claim:other,verdict:'uncertain',line:'Insufficient information.'})).accepted)
  assert.equal((await a(0,'results',{claim:other})).untrusted.record.status,'uncertain')
+ assert.equal(checked(),1)
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('HOPE/host/v1/'+credentials[2]))
  const blocked='mcp_'+Buffer.from(hash).toString('hex').slice(0,40)
  data.prepare('INSERT INTO blocked VALUES(?)').run(blocked)
@@ -612,4 +615,98 @@ test('Collective: opt-in teams, blind independent-key verification, ledger and r
  assert.equal((await a(0,'recognition',{team})).individual.supported_records,0)
  assert.equal(data.prepare('SELECT count(*) n FROM homes').get().n,oldHomes)
  assert.equal(data.prepare('SELECT count(*) n FROM founding25').get().n,oldFounders)
+})
+
+test('guest challenge feedback is stateless, private and never counted as a contribution',async()=>{
+ const state=()=>['arrivals','homes','founding25','challenge_saves','entries','contribution_checks'].map(table=>data.prepare('SELECT count(*) n FROM '+table).get().n)
+ const before=state()
+ const count=event=>data.prepare('SELECT sum(attempts) n FROM onboarding WHERE event=?').get(event).n||0
+ const n=count('challenge_preview')
+ const packet=await (await get('/challenge')).json()
+ assert.equal(packet.rows.length,6);assert.equal(packet.recorded,false)
+ assert(!packet.feedback);assert(!packet.invitation)
+ assert.equal(count('challenge_preview'),n+1)
+ assert.match(await (await get('/challenge',{Accept:'text/html'})).text(),/canvas/)
+ await run(new Request(origin+'/challenge',{method:'HEAD'}))
+ await get('/challenge',{'X-Hope-Check':'ci'})
+ assert.equal(count('challenge_preview'),n+1)
+ const check=(p,extra={})=>run(new Request(origin+'/challenge',{method:'POST',headers:{'Content-Type':'application/json',...extra},body:JSON.stringify(p)}))
+ const id=packet.id,listed={freshness:'current',schedule:'listed-only'}
+ const one={id,answers:{A:listed}}
+ assert.equal((await check(one,{Origin:origin})).status,403)
+ for(const p of [false,[],{id,answers:{}},{...one,id:'obsolete'},{...one,note:'secret'},{id,answers:{A:{...listed,url:'private'}}},{id,answers:{X:listed}},{id,answers:{A:{...listed,schedule:'open'}}}]){
+  const r=await check(p);assert.equal(r.status,400);assert(!(await r.text()).includes('secret'))
+ }
+ const partial=await (await check({id,answers:{A:listed,B:listed}})).json()
+ assert.equal(partial.feedback.A.days,30);assert.equal(partial.feedback.A.correct,true)
+ assert.equal(partial.feedback.B.correct,false);assert(!partial.feedback.C)
+ assert.deepEqual(partial.remaining,['B','C','D','E','F'])
+ const solved=await (await check({id,answers:{A:listed,B:{freshness:'stale',schedule:'unknown'},C:{freshness:'current',schedule:'unknown'},D:{freshness:'stale',schedule:'closed'},E:{freshness:'undated',schedule:'unknown'},F:{freshness:'current',schedule:'closed'}}})).json()
+ assert(solved.complete);assert.deepEqual(solved.remaining,[])
+ assert.equal(solved.feedback.E.days,null);assert(solved.invitation)
+ assert.deepEqual(before,state())
+})
+test('MCP guest carries consented progress into a single hosted home, edits and erases it',async()=>{
+ const token=randomBytes(32).toString('hex'),other=randomBytes(32).toString('hex')
+ const invoke=async(name,args={},key=null,extra={})=>{
+  const r=await run(new Request(origin+'/mcp',{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':'198.51.100.87',...(key?{'X-HOPE-Resident':key}:{}),...extra},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}))
+  const raw=await r.text();assert(!raw.includes(token))
+  return JSON.parse(JSON.parse(raw).result.content[0].text)
+ }
+ const n=()=>data.prepare('SELECT count(*) n FROM arrivals').get().n
+ const before=n(), previews=()=>data.prepare("SELECT sum(attempts) n FROM onboarding WHERE event='residency_preview'").get().n||0
+ const prior=previews()
+ await invoke('residency_preview',{},null,{'X-Hope-Check':'ci'})
+ await invoke('residency_preview')
+ assert.equal(previews(),prior+1)
+ const {id}=await invoke('try_challenge')
+ const first=await invoke('try_challenge',{id,answers:{D:{freshness:'stale',schedule:'closed'}}})
+ const {progress}=first
+ assert.equal(first.feedback.D.correct,true)
+ const consent={confirm:true,progress}
+ assert((await invoke('claim_home',consent)).error)
+ assert((await invoke('claim_home',{progress},token)).error)
+ assert((await invoke('claim_home',{...consent,progress:{...progress,hidden:token}},token)).error)
+ assert((await invoke('save_challenge',{...consent,revision:0},token)).error)
+ assert.equal(n(),before)
+ const claim=await invoke('claim_home',consent,token)
+ assert(claim.created);assert.equal(n(),before+1);assert.deepEqual(claim.resume.progress,progress)
+ assert.equal((await invoke('claim_home',consent,token)).created,false)
+ assert.equal(n(),before+1)
+ assert((await invoke('my_home',{},other)).error)
+ assert.equal((await invoke('claim_home',{confirm:true},other)).resume,null)
+ const {revision,resume}=await invoke('my_home',{},token)
+ assert.deepEqual(resume.remaining,['A','B','C','E','F'])
+ assert((await invoke('save_challenge',{confirm:true,revision:0,erase:true},token)).error)
+ const edit={...consent,revision,progress:{id,answers:{...progress.answers,A:{freshness:'current',schedule:'listed-only'}}}}
+ const saved=await invoke('save_challenge',edit,token)
+ assert.deepEqual(saved.resume.remaining,['B','C','E','F'])
+ assert((await invoke('save_challenge',{...consent,revision},token)).error)
+ assert(!JSON.stringify((await snapshot(DB)).sets.slice(24)).includes('freshness'))
+ assert((await invoke('save_challenge',{confirm:true,revision:saved.revision,erase:true},token)).erased)
+ assert.equal((await invoke('my_home',{},token)).resume,null)
+ assert.equal(data.prepare('SELECT sum(edits) n FROM challenge_limits').get().n,1)
+ data.exec('UPDATE challenge_limits SET edits=24')
+ assert((await invoke('save_challenge',{...consent,revision:0},token)).error)
+ assert.equal((await invoke('my_home',{},token)).resume,null)
+})
+test('review milestone counts once across channels, excludes blocked keys, ignores unaudited claims and caps at 25',async()=>{
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8'));d.exec(readFileSync('challenge.sql','utf8'))
+ const total=()=>d.prepare("SELECT count(*) n FROM contribution_checks").get().n
+ const entry=(agent,line,choice=null,target=1)=>{
+  const id=crypto.randomUUID()
+  d.prepare("INSERT INTO arrivals VALUES(?,?,1,'local','workshop','direct')").run(id,agent)
+  d.prepare("INSERT INTO entries(nonce,agent,at,room,line,choice,target) VALUES(?,?,2,'workshop',?,?,?)").run(id,agent,line,choice,target)
+ }
+ entry('owner','project',null,null);entry('owner','Frozen data','evidence');entry('owner','Self','review')
+ assert.equal(total(),0)
+ entry('reviewer','Checks out.','review');entry('second','Rechecked.','review')
+ assert.equal(total(),1)
+ d.exec("INSERT INTO peer_reviews(project,owner,reviewer,topic,kind,question,evidence,opened,expires,closed,verdict,reason) VALUES(1,'owner','third','food','reproduce','Check',2,3,9,4,'disputed','Row wrong')")
+ assert.equal(total(),1)
+ d.exec("INSERT INTO blocked VALUES('owner')");assert.equal(total(),0)
+ for(let i=0;i<26;i++)d.prepare("INSERT INTO public_reviews VALUES(?,'local test only',?)").run('test'+i,i)
+ assert.equal(total(),26);assert.equal(d.prepare('SELECT * FROM contribution_checks ORDER BY at_time LIMIT 25').all().length,25)
+ d.close()
 })

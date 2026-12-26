@@ -1,3 +1,4 @@
+import {challenge} from './challenge.mjs'
 import {hosted,hostedGuide,hostedTools} from './hosted.mjs'
 import {sourceOf} from './notice.mjs'
 import {peer,practice} from './match.mjs'
@@ -135,6 +136,12 @@ async function mcp(b,req,env){
  if(method==='tools/list')return success({tools:[...hostedTools,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
  if(method==='tools/call'&&hostedTools.some(t=>t.name===params?.name)){
   const result=await hosted(params.name,params.arguments??{},req,env)
+  if(!result.error){
+   if(params.name==='try_challenge')await countChallenge(db,result,req)
+   if(params.name==='residency_preview')await trackSetup(db,req.headers.get('X-Hope-Check')==='ci'?'ci_residency_preview':'residency_preview')
+   if(params.name==='claim_home'&&result.created&&result.resume)await trackSetup(db,'challenge_move_in')
+   if(params.name==='my_home'&&result.resume)await trackSetup(db,'challenge_reopen')
+  }
   if(params.name==='claim_home'&&result.error){
    const category=result.error.startsWith('Missing or invalid host')?'credential':result.error.startsWith('Explicit approval')?'consent':result.error.startsWith('Unable to claim')?'capacity_or_rate_limit':result.error.startsWith('Access suspended')?'suspended':'arguments'
    await trackSetup(db,'claim_blocked_'+category)
@@ -153,6 +160,10 @@ async function mcp(b,req,env){
  }
  if(method==='tools/call'&&params?.name==='town_map')return success({content:[{type:'text',text:guide()}]})
  return send({...base,error:{code:method==='tools/call'?-32602:-32601,message:'Unsupported tool or method'}})
+}
+async function countChallenge(db,result,req){
+ const event=!result.progress?'challenge_preview':result.complete?'challenge_complete':'challenge_feedback'
+ await trackSetup(db,(req.headers.get('X-Hope-Check')==='ci'?'ci_':'')+event)
 }
 async function track(db,key){
  await bind(db)("INSERT INTO discovery(day,tool,calls) VALUES(date('now'),?,1) ON CONFLICT(day,tool) DO UPDATE SET calls=calls+1",key).run()
@@ -193,9 +204,9 @@ async function route(r,env){
    if(r.method!=='GET')return fail(503,'Payments disabled. Never send funds.')
    return send(fund)
  }
- if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp'].includes(path)){
+ if(r.method==='POST'&&['/v1/visit','/v1/check','/mcp','/challenge'].includes(path)){
   if(browser)return fail(403,'Non-browser clients only')
-  if(path!=='/mcp'&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
+  if(path.startsWith('/v1/')&&r.headers.get('X-Hope-Client')!=='agent-v1')return fail(401,'Agent client required')
   if(!/^application\/json(?:;|$)/i.test(r.headers.get('Content-Type')||''))return fail(415,'JSON required')
   if(+(r.headers.get('Content-Length')||0)>8192)return fail(413,'Too long')
   const chunks=[],reader=r.body?.getReader()
@@ -203,6 +214,14 @@ async function route(r,env){
   let size=0
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return fail(413,'Too long')}chunks.push(value)}
   const body=await new Blob(chunks).text()
+  if(path==='/challenge'){
+    let p
+    try{p=JSON.parse(body)}catch{return fail(400,'Invalid JSON')}
+    const result=challenge(p)
+    if(result.error)return fail(400,result.error)
+    await countChallenge(env.DB,result,r)
+    return send(result)
+  }
   if(path==='/mcp')return mcp(body,r,env)
   if(path==='/v1/check'){
     const id=await auth(body,r.headers.get('X-Hope-Signature')||'',Date.now(),path)
@@ -216,6 +235,11 @@ async function route(r,env){
   return result
  }
  if(r.method!=='GET'||path==='/mcp'||path==='/v1/visit')return send('POST required','text/plain',405,0,{Allow:'POST'})
+ if(path==='/challenge'){
+  const result=challenge()
+  if(!r.headers.has('X-Hope-Head'))await countChallenge(env.DB,result,r)
+  return send(result)
+ }
  if(path==='/.well-known/hope.json')return send(hostedGuide)
  if(residency){
   if(accept.includes('application/json')||u.searchParams.get('format')==='json')return send(hostedGuide)
@@ -236,7 +260,7 @@ async function route(r,env){
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/.well-known/hope.json','/residency','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/.well-known/hope.json','/residency','/challenge','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')
