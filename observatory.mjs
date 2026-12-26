@@ -11,8 +11,9 @@ async function allowed(req,env){
  const [header,payload,sig]=parts,h=parse(header),p=parse(payload),time=Date.now()/1000
  if(h.alg!=='RS256'||typeof h.kid!=='string'||p.iss!==env.ISSUER||!Array.isArray(p.aud)||!p.aud.includes(env.AUD)||!Number.isFinite(p.exp)||p.exp<=time||p.nbf>time||p.iat>time+30||p.email?.toLowerCase()!==env.OWNER.toLowerCase())return false
  if(validUntil<time){
-  const r=await fetch(env.ISSUER+'/cdn-cgi/access/certs',{redirect:'error'})
-  if(!r.ok)return false
+  // Do not follow redirects. Older Workers reject redirect:'error' before fetching.
+  const r=await fetch(env.ISSUER+'/cdn-cgi/access/certs',{redirect:'manual'})
+  if(r.status!==200)return false
   keys=(await r.json()).keys;validUntil=time+300
  }
  const k=keys.find(x=>x.kid===h.kid&&x.kty==='RSA')

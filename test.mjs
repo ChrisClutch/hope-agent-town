@@ -166,9 +166,24 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  return new Request('https://admin.invalid'+url,{headers:{'Cf-Access-Jwt-Assertion':s+'.'+sign('sha256',Buffer.from(s),privateKey).toString('base64url')}})
  }
  const original=globalThis.fetch
- globalThis.fetch=async()=>Response.json({keys:[jwk]})
+ const requests=[]
+ let redirect=true
+ globalThis.fetch=async(url,options)=>{
+  requests.push([url,options.redirect])
+  // Worker compatibility date 2025-11-25 rejects redirect:'error' before I/O.
+  if(options.redirect==='error')throw new TypeError('Unsupported redirect mode')
+  return redirect?Response.redirect('https://different.invalid/',302):Response.json({keys:[jwk]})
+ }
  try{
  for(const q of [new Request('https://admin.invalid'),make('/',{aud:['other']}),make('/',{email:'other'}),make('/',{exp:0}),make('/',{iss:'test'})])assert.equal((await admin.fetch(q,config)).status,403)
+ assert.equal(requests.length,0)
+ assert.equal((await admin.fetch(make('/'),config)).status,403)
+ assert.deepEqual(requests,[[config.ISSUER+'/cdn-cgi/access/certs','manual']])
+ redirect=false
+ const tampered=make('/')
+ const [header,payload]=tampered.headers.get('Cf-Access-Jwt-Assertion').split('.')
+ tampered.headers.set('Cf-Access-Jwt-Assertion',[header,payload,Buffer.alloc(256).toString('base64url')].join('.'))
+ assert.equal((await admin.fetch(tampered,config)).status,403)
  const page=await (await admin.fetch(make('/'),config)).text()
  assert.match(page,/Private · Read only/)
  new Function(page.split('<script>')[1].split('</script>')[0])
