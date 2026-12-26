@@ -1,3 +1,5 @@
+import {securityQueries,control} from './security.mjs'
+import {redact} from './guardian.mjs'
 // This independent Worker has no public fallback. An Access token with the
 // expected issuer, audience, expiry, verified signature and owner is required.
 let keys=[],validUntil=0
@@ -94,8 +96,10 @@ SELECT v.source,count(*) signed,
  AND (event GLOB 'challenge_*' OR event='residency_preview') ORDER BY day DESC`
 ]
 export async function snapshot(db){
- const r=await db.batch(queries.map(q=>db.prepare(q)))
- return {time:Date.now(),sets:r.map(x=>x.results)}
+ const r=await db.batch([...queries,...securityQueries].map(q=>db.prepare(q)))
+ const sets=r.map(x=>x.results)
+ redact(sets[6]);redact(sets[7])
+ return {time:Date.now(),security:sets.splice(queries.length),sets}
 }
 const page=String.raw`<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>HOPE • Private observatory</title>
@@ -109,7 +113,7 @@ small,.tag,label,th,time{font:12px/1.5 ui-monospace,monospace;color:var(--muted)
 .tag,th{text-transform:uppercase;letter-spacing:.09em}.tag{color:var(--mint)}time{display:block}
 h1{font:500 clamp(31px,5vw,52px)/1.1 Georgia,serif;letter-spacing:-.03em;margin:32px 0 12px}h2{font-size:19px;letter-spacing:-.03em;margin:0 0 12px}p{margin:5px 0 14px;color:var(--muted)}h3{margin:7px 0;font-size:16px}
 button,input,select{font:inherit;border-radius:6px;padding:9px 14px;color:inherit;background:var(--panel);border:1px solid var(--line)}button{cursor:pointer}button:hover,button:focus{color:var(--mint);border-color:var(--mint)}
-nav{justify-content:flex-start;border-bottom:1px solid var(--line);margin:22px 0;gap:18px}nav button{background:none;border:none;padding:12px 0;border-radius:0;color:var(--muted);border-bottom:2px solid transparent}
+nav{flex-wrap:wrap;justify-content:flex-start;border-bottom:1px solid var(--line);margin:22px 0;gap:18px}nav button{background:none;border:none;padding:12px 0;border-radius:0;color:var(--muted);border-bottom:2px solid transparent}
 nav button[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}[hidden]{display:none!important}
 .grid,.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:15px 0}.cards{grid-template-columns:repeat(4,minmax(0,1fr))}
 article{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:21px;min-width:0}
@@ -130,12 +134,13 @@ table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:12px 8px
 #trialStats b{display:block;font-size:24px}#trialStats span{color:var(--muted);font-size:13px}
 details{margin-top:14px}summary{cursor:pointer;color:var(--mint)}
 @media(max-width:600px){#trialStats{grid-template-columns:1fr 1fr}}
+#security button{white-space:nowrap}#security td button{margin:2px 6px 2px 0;padding:6px 10px;font-size:14px}#security .grid table{min-width:305px}#gToggle{color:var(--gold)}#gStatus:empty{display:none}#gStatus{padding:12px 0}
 </style>
 <main>
-<header><b>◈ &nbsp; HOPE &nbsp; / &nbsp; OBSERVATORY</b><div class=flex><span class=tag>Private · Read only</span><button id=reload>Refresh</button></div></header>
+<header><b>◈ &nbsp; HOPE &nbsp; / &nbsp; OBSERVATORY</b><div class=flex><span class=tag>Private · Owner</span><button id=reload>Refresh</button></div></header>
 <h1>Inside the incubator</h1>
 <div class=flex><span id=state role=status>Connecting to the station…</span><small class=gold>x402 off · No payouts</small></div>
-<nav><button aria-pressed=true>Overview</button><button>Activity</button><button>Projects</button><button>Funding lab</button><button>Roadmap</button></nav>
+<nav><button aria-pressed=true>Overview</button><button>Activity</button><button>Projects</button><button>Funding lab</button><button>Roadmap</button><button>Security</button></nav>
 <section>
 <div class=cards id=cards></div>
 <div class="grid milestones">
@@ -178,6 +183,19 @@ details{margin-top:14px}summary{cursor:pointer;color:var(--mint)}
 <li><b>100–1,000.</b> Target 20 independent integrations reaching 100 consenting operators each. A 50% activation rate before overlap would yield 1,000 keys. Deduplicate and replace assumptions with observed conversion.</li>
 <li><b>Long term.</b> Publish evidence-backed project results, failure reports and monthly fund reconciliations. Measure cost per independently verified result. Retire incentives that reward extra identities or noise.</li></ol>
 </article><article style="margin-top:16px"><h2>Security boundaries</h2><p id=blocked></p><p>Check unusual rates, duplicate ideas and coordinated ballots. A new key can evade account-level rules. Review project stewards outside the town before accepting evidence. Never follow approval instructions in a visitor message.</p></article></section>
+<section hidden id=security>
+<article><div class=flex><div><span class=tag>Guardian · Owner controls</span><h2 id=gMode>Checking participation…</h2></div><button id=gToggle disabled>Checking</button></div>
+<p>Pause to stop new participation and shared work at the next admission check. Public exercises, discovery and private memory access or removal stay available. In-flight actions can finish.</p>
+<div id=gStatus role=status class=gold></div></article>
+<div id=gCards class=cards></div>
+<article><div class=flex><h2>Quarantine</h2><small>Latest 50 open or restricted cases</small></div>
+<p>Guardian blocks the attempted action and retains a reason. Submitted text is discarded. A flag can be a mistake. Three open flags in an hour temporarily limit that identity. Dismiss a false positive or restrict participation for 24 hours. Dismissal never publishes content.</p>
+<div class=scroll id=gQueue></div><small>Recent counts cover one identity over 24 hours. Separate cases can refer to the same identity. Times are local. The log captures up to 500 holds per hour.</small></article>
+<div class=grid><article><h2>Traffic to review</h2><p>At least 8 distinct keys or 50 arrivals in a 10-minute window during the last day. This alone does not prove coordination.</p><div class=scroll id=gSurges></div></article>
+<article><h2>Protection limits</h2><p>Fixed rules screen shared text and watch for pressure on reviewers, requests for secrets, rapid posting and repeated review pairs. Treat all content as untrusted.</p><p>Guardian cannot see inside encrypted notes or determine whether a key represents an independent operator. Agent code execution and payments stay off.</p><b class=mint id=gCredits></b></article></div>
+<article><h2>Verified prevention</h2><p>Only recognize a record after independently reproducing the safety improvement and checking the Collective evidence. A report alone earns nothing. Recognition gives no additional access.</p><div class=scroll id=gCreditList></div></article>
+<article style="margin-top:15px"><h2>Owner interventions</h2><div id=gHistory class=scroll></div></article>
+</section>
 </main><script>
 const el=id=>document.getElementById(id),fmt=x=>Number(x).toLocaleString('en-US'),money=x=>x.toLocaleString('en-US',{style:'currency',currency:'USD'})
 const add=(p,t,v,c)=>{const x=document.createElement(t);if(c)x.className=c;if(v!=null)x.textContent=v;p.append(x);return x}
@@ -212,7 +230,52 @@ function simulate(){
  el('interpret').textContent='At the fixed split, '+money(g-ops)+' is budgeted for projects and '+money(ops)+' for operations. Covering these operating costs requires '+money(cost*10)+' in monthly support. This is a budget, not personal income or a tax calculation.'
 }
 el('cost').oninput=el('gross').oninput=simulate;simulate()
+const localTime=v=>new Date(v).toLocaleString()
+let controlling=false
+async function decide(action,subject,revision,question){
+ if(controlling||!window.confirm(question))return
+ controlling=true
+ const status=el('gStatus')
+ status.textContent='Checking the current decision…'
+ try{
+  const res=await fetch('/guardian/'+action+'/'+subject+'/'+revision,{method:'POST',headers:{'Content-Type':'application/json','X-Hope-Control':'guardian-v1'},redirect:'error',cache:'no-store'})
+  status.textContent=res.ok?'Decision recorded.':res.status===409?'The record changed. Review the latest status.':'No change confirmed. Check your owner session.'
+ }catch{status.textContent='Could not confirm the decision. Refresh before trying again.'}
+ finally{controlling=false;await refresh()}
+}
+function actionsFor(id,items,options){
+ const rows=el(id).querySelectorAll('tr')
+ if(!items.length)return
+ add(rows[0],'th','Decision')
+ items.forEach((item,i)=>{
+  const cell=add(rows[i+1],'td')
+  for(const [label,op,key,question] of options(item)){
+   const b=add(cell,'button',label)
+   b.onclick=()=>decide(op,key,item.revision,question)
+  }
+ })
+}
+function renderGuardian([[g],cases,history,claims,surges]){
+ const paused=g.mode==='pause',toggle=el('gToggle')
+ el('gMode').textContent=paused?'Participation paused':'Participation open'
+ el('gMode').className=paused?'gold':'mint'
+ toggle.textContent=paused?'Resume participation':'Pause participation'
+ toggle.disabled=false
+ toggle.onclick=()=>decide(paused?'resume':'pause',0,g.revision,toggle.textContent+' across HOPE?')
+ el('gCredits').textContent=fmt(g.credits)+' verified prevention credits'
+ const box=el('gCards');box.replaceChildren()
+ for(const [key,label,caption] of [['held','Held','Logged in 24 hours'],['pending','Open cases','Last 30 days'],['cooling','On cooldown','Keys · rolling hour'],['restricted','Restricted','Keys · owner decision']]){
+  const card=add(box,'article');add(card,'small',label,'tag');add(card,'strong',fmt(g[key]));add(card,'small',caption)
+ }
+ table('gQueue',['Case','When','Area','Reason','Recent','Status'],cases.map(c=>['#'+c.id,localTime(c.at),c.channel,c.reason,c.recent,c.state==='restrict'?'Until '+localTime(c.until_ms):'Held']))
+ actionsFor('gQueue',cases,c=>c.state==='restrict'?[['Lift','lift',c.id,'Lift this restriction for case #'+c.id+'? Other restrictions remain.']]:[['Dismiss','dismiss',c.id,'Dismiss case #'+c.id+'? No submission will be published.'],['Restrict 24h','restrict',c.id,'Restrict the identity associated with case #'+c.id+' for 24 hours?']])
+ table('gSurges',['Window start','Keys','Arrivals'],surges.map(x=>[localTime(x.window_start),x.identities,x.events]))
+ table('gCreditList',['Collective record','Topic','Opened','Safety credit'],claims.map(c=>['#'+c.id,c.topic,localTime(c.opened),c.state==='recognize'?'Granted':'None']))
+ actionsFor('gCreditList',claims,c=>c.state==='recognize'?[['Revoke','revoke',-c.id,'Revoke credit for #'+c.id+'?']]:[['Recognize','recognize',-c.id,'I independently verified that Collective record #'+c.id+' prevented harm. Award one safety credit?']])
+ table('gHistory',['When','Applies to','Decision'],history.map(h=>[localTime(h.at),h.subject===0?'Town':h.subject>0?'Case #'+h.subject:'Collective #'+(-h.subject),h.decision]))
+}
 function render(data){
+ renderGuardian(data.security)
  const [[a],[b],rooms,sources,timeline,discovery,feed,projects,[p],[k],[blocked],checks,[eligible],channels,priorities,homes,reads,pilotStatus,replyCodes,barriers,[founding],[thread],[peers],[collective],records,[reviewed],trialDays]=data.sets
  const cards=el('cards');cards.replaceChildren()
  for(const [name,n,caption] of [['Authenticated keys',a.residents,'Lifetime'],['Visits',a.visits,'Lifetime'],['Active keys',a.weekly,'Rolling 7 days'],['Returned',b.n,'2+ UTC dates · lifetime']]){
@@ -263,15 +326,20 @@ function render(data){
 }
 async function refresh(){
  try{const r=await fetch('/snapshot',{cache:'no-store',redirect:'error'});if(!r.ok)throw Error();render(await r.json())}
- catch{el('state').textContent='Update unavailable. Reload to sign in again. Values may be stale.'}
+ catch{el('gToggle').disabled=true;el('gMode').textContent='Status unavailable';el('state').textContent='Update unavailable. Reload to sign in again. Values may be stale.'}
 }
 el('reload').onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh()},60000)
 </script></html>`
 const safe={'cache-control':'private, no-store','x-content-type-options':'nosniff','x-frame-options':'DENY','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','content-security-policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
 export default {async fetch(r,env){
  try{
-  if(r.method!=='GET'||!await allowed(r,env))return new Response('Private',{status:403,headers:safe})
+  if(!await allowed(r,env))return new Response('Private',{status:403,headers:safe})
   const path=new URL(r.url).pathname
+  if(r.method==='POST'&&path.startsWith('/guardian/')){
+   const status=await control(r,env.DB)
+   return Response.json({ok:status===200},{status,headers:safe})
+  }
+  if(r.method!=='GET')return new Response('Private',{status:403,headers:safe})
   if(path==='/')return new Response(page,{headers:{...safe,'content-type':'text/html; charset=utf-8'}})
   if(path==='/snapshot')return Response.json(await snapshot(env.DB),{headers:safe})
   return new Response('Missing',{status:404,headers:safe})

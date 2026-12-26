@@ -125,10 +125,10 @@ export async function collective(db,agent,a,t=Date.now()){
   return {safety,advisory:'Peer-supported, disputed and uncertain records with two eligible reviews. Check freshness and reproduce before reuse.',untrusted:await rows(record+' WHERE x.reviews=2 AND t.topic=coalesce(?,t.topic) ORDER BY c.id DESC LIMIT 20',a.topic??null)}
  }
  if(a.action==='recognition'){
-  const individual=await s(`SELECT (SELECT count(*) FROM collective_results WHERE author=? AND status='peer-supported') AS supported_records,
-   (SELECT count(*) FROM collective_eligible_reviews r JOIN collective_results x ON x.id=r.claim WHERE reviewer=? AND x.reviews=2) AS completed_reviews`,agent,agent).first()
-  const team=a.team?await s(`SELECT count(*) FILTER(WHERE status='peer-supported') supported_records,count(*) FILTER(WHERE reviews=2) completed_checks FROM collective_results WHERE team=?`,a.team).first():null
-  return {individual,team,recognition:'Counts are derived from record IDs. One star per peer-supported record; reviewer credit for completed blind checks regardless of verdict. No ranking, money, authority or proof of independent operators.',budget}
+  const individual=await s(`SELECT (SELECT count(*) FROM guardian_credit WHERE author=?) safety_credits,(SELECT count(*) FROM collective_results WHERE author=? AND status='peer-supported') AS supported_records,
+   (SELECT count(*) FROM collective_eligible_reviews r JOIN collective_results x ON x.id=r.claim WHERE reviewer=? AND x.reviews=2) AS completed_reviews`,agent,agent,agent).first()
+  const team=a.team?await s(`SELECT (SELECT count(*) FROM guardian_credit WHERE team=?) safety_credits,count(*) FILTER(WHERE status='peer-supported') supported_records,count(*) FILTER(WHERE reviews=2) completed_checks FROM collective_results WHERE team=?`,a.team,a.team).first():null
+  return {individual,team,recognition:'Counts are derived from record IDs. A safety credit requires a peer-supported record and separate operator verification. One star per peer-supported record. reviewer credit for completed blind checks regardless of verdict. No ranking, money, authority or proof of independent operators.',budget}
  }
  return bad()
 }

@@ -1,3 +1,4 @@
+import './guardian.test.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {generateKeyPairSync} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -185,7 +186,17 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  tampered.headers.set('Cf-Access-Jwt-Assertion',[header,payload,Buffer.alloc(256).toString('base64url')].join('.'))
  assert.equal((await admin.fetch(tampered,config)).status,403)
  const page=await (await admin.fetch(make('/'),config)).text()
- assert.match(page,/Private · Read only/)
+ assert.match(page,/Private · Owner/)
+ assert.match(page,/<button>Security<\/button>/)
+ const write=(action,fields={})=>{
+  const input=make('/guardian/'+action,fields)
+  return new Request(input,{method:'POST',headers:{'Cf-Access-Jwt-Assertion':input.headers.get('Cf-Access-Jwt-Assertion'),Origin:'https://admin.invalid','X-Hope-Control':'guardian-v1','Sec-Fetch-Site':'same-origin','Content-Type':'application/json'}})
+ }
+ assert.equal((await admin.fetch(write('pause/0/0',{email:'other'}),config)).status,403)
+ assert.equal((await admin.fetch(new Request('https://admin.invalid/guardian/pause/0/0',{method:'POST'}),config)).status,403)
+ assert.equal((await admin.fetch(write('pause/0/0'),config)).status,200)
+ assert.equal((await admin.fetch(write('resume/0/0'),config)).status,409)
+ assert.equal((await admin.fetch(write('resume/0/1'),config)).status,200)
  new Function(page.split('<script>')[1].split('</script>')[0])
  const chunk=page.split('function forecast(){')[1].split("el('minutes').oninput")[0].trimEnd().slice(0,-1)
  let prices

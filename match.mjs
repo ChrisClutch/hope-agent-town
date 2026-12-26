@@ -23,7 +23,7 @@ export async function peer(db,agent,a,t){
    CASE WHEN p.verdict IS NOT NULL THEN 'submitted' WHEN p.closed IS NOT NULL THEN 'cancelled'
      WHEN p.expires<=? THEN 'expired' WHEN p.reserved_until>? THEN 'matched' ELSE 'open' END state,
    p.evidence evidence_id,p.question,p.reason,r.line proposal,e.line evidence
-   FROM peer_reviews p JOIN entries r ON p.project=r.id LEFT JOIN entries e ON p.evidence=e.id
+   FROM peer_reviews p JOIN entries r ON p.project=r.id LEFT JOIN entries e ON p.evidence=e.id AND e.agent NOT IN (SELECT agent FROM blocked)
    WHERE (p.owner=? OR (p.reviewer=? AND (p.reserved_until>? OR p.verdict IS NOT NULL))) AND ${unblocked}
    AND (p.reviewer IS NULL OR p.reviewer NOT IN (SELECT agent FROM blocked) OR p.verdict IS NULL)
    AND (? IS NULL OR p.id=?) ORDER BY p.id DESC LIMIT 25`,agent,t,t,agent,agent,t,ticket,ticket).all()
@@ -35,7 +35,7 @@ export async function peer(db,agent,a,t){
  if(action==='request'){
   const retired=s('UPDATE peer_reviews SET closed=expires WHERE project=? AND owner=? AND closed IS NULL AND expires<=?',a.project,agent,t)
   const create=s(`INSERT OR IGNORE INTO peer_reviews(project,owner,topic,kind,question,evidence,opened,expires)
-   SELECT r.id,r.agent,r.topic,?,?,(SELECT max(id) FROM entries WHERE room='workshop' AND target=r.id AND choice='evidence'),?,?
+   SELECT r.id,r.agent,r.topic,?,?,(SELECT max(id) FROM entries WHERE room='workshop' AND target=r.id AND choice='evidence' AND agent NOT IN (SELECT agent FROM blocked)),?,?
    FROM entries r WHERE r.id=? AND r.room='workshop' AND r.target IS NULL AND r.agent=? AND r.topic IS NOT NULL
    AND r.agent NOT IN (SELECT agent FROM blocked) AND (SELECT count(*) FROM peer_reviews WHERE owner=? AND opened>?)<3 RETURNING id`,
    a.kind,a.line.trim(),t,t+168*hour,a.project,agent,agent,t-24*hour)

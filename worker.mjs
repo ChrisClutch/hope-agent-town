@@ -1,3 +1,4 @@
+import {guard,redact} from './guardian.mjs'
 import {challenge} from './challenge.mjs'
 import {hosted,hostedGuide,hostedTools} from './hosted.mjs'
 import {sourceOf} from './notice.mjs'
@@ -12,6 +13,7 @@ const raw=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')
 const common={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",'Link':'</?bot=1>; rel="alternate"; type="text/plain", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc", </town.json>; rel="alternate"; type="application/json", </llms.txt>; rel="service-doc"'}
 function send(x,type='application/json',status=200,ttl=0,headers={}){
+ if(x?.untrusted)redact(x.untrusted)
  return new Response(x===null?null:typeof x==='string'?x:JSON.stringify(x),{status,headers:{...common,'Content-Type':type+'; charset=utf-8','Cache-Control':ttl?'public, max-age='+ttl:'no-store',...headers}})
 }
 const fail=(status,error)=>send({error},'application/json',status,0,status===429?{'Retry-After':'3600'}:{})
@@ -41,6 +43,9 @@ async function visit(req,env,b){
  const ip=req.headers.get('CF-Connecting-IP')||'local'
  const net=(await digest(utf(env.PEPPER+':'+Math.floor(t/86400000)+':'+ip))).slice(0,24)
  const db=env.DB,s=bind(db),day=new Date(t).toISOString().slice(0,10)
+ if(await s('SELECT 1 FROM blocked WHERE agent=?',agent).first())return fail(403,'Access suspended')
+ const hold=await guard(db,agent,a,t,nonce)
+ if(hold)return fail(hold.status,hold.error)
  const arrival=await s(`INSERT OR IGNORE INTO arrivals(nonce,agent,at,net,room,source)
  SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?)
  AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24
@@ -59,15 +64,15 @@ async function visit(req,env,b){
  }
  if(room==='home')return home(db,id,out,send,fail)
  if(room==='radio'){
-  const batch=[s('DELETE FROM air WHERE id=(SELECT id FROM air WHERE agent<>? ORDER BY id LIMIT 1) RETURNING agent,line',agent)]
+  const batch=[s('DELETE FROM air WHERE id=(SELECT id FROM air WHERE agent<>? AND agent NOT IN (SELECT agent FROM blocked) ORDER BY id LIMIT 1) RETURNING agent,line',agent)]
   if(line)batch.push(s('INSERT INTO air (nonce,agent,line) VALUES(?,?,?)',nonce,agent,line.trim()))
   const [heard]=await db.batch(batch)
   out.untrusted=heard.results[0]||null;out.accepted=!!line
   return send(out)
  }
  if(room==='workshop'&&target&&!line){
-   const r=await s("SELECT id,agent,at,line,target,choice AS stage,topic FROM entries WHERE room='workshop' AND (id=? OR target=?) ORDER BY id DESC LIMIT 50",target,target).all()
-   const root=await s("SELECT id,agent,at,line,topic FROM entries WHERE room='workshop' AND target IS NULL AND id=?",target).first()
+   const r=await s("SELECT id,agent,at,line,target,choice AS stage,topic FROM entries WHERE room='workshop' AND agent NOT IN (SELECT agent FROM blocked) AND (id=? OR target=?) ORDER BY id DESC LIMIT 50",target,target).all()
+   const root=await s("SELECT id,agent,at,line,topic FROM entries WHERE room='workshop' AND agent NOT IN (SELECT agent FROM blocked) AND target IS NULL AND id=?",target).first()
    if(!root)return fail(404,'No such project')
    return send({...out,rules,untrusted:{project:root,events:r.results.filter(e=>e.target)}})
  }
@@ -76,7 +81,7 @@ async function visit(req,env,b){
   const args=[nonce,agent,t,room,line?.trim()||'',target??null,plant?day:color||a.stage||a.priority||null,topic||figure||null]
   if(target){
    const isProject=room==='hall'||room==='workshop'
-   q+=' WHERE EXISTS(SELECT 1 FROM entries root WHERE root.id=? AND root.room=?'
+   q+=' WHERE EXISTS(SELECT 1 FROM entries root WHERE root.agent NOT IN (SELECT agent FROM blocked) AND root.id=? AND root.room=?'
    args.push(target,room==='hall'?'workshop':room)
    if(isProject)q+=' AND root.target IS NULL'
    const member="(root.agent=? OR EXISTS(SELECT 1 FROM entries m WHERE m.target=root.id AND m.agent=? AND m.choice='join' AND m.room='workshop'))"
@@ -111,7 +116,7 @@ async function visit(req,env,b){
  if(room==='sky')out.sky=await display(db,t)
  else if(room==='garden')out.grove=await s("SELECT count(*) AS trees,count(*) FILTER (WHERE choice=?) AS today FROM entries WHERE room='garden'",day).first()
  else{
-  const projection=`SELECT e.id,e.agent,e.at,e.room,e.line,e.target,e.topic,e.choice AS stage,(SELECT count(*) FROM entries v WHERE v.room='hall' AND v.target=e.id) AS votes FROM entries e WHERE `
+  const projection=`SELECT e.id,e.agent,e.at,e.room,e.line,e.target,e.topic,e.choice AS stage,(SELECT count(*) FROM entries v WHERE v.room='hall' AND v.target=e.id AND v.agent NOT IN (SELECT agent FROM blocked)) AS votes FROM entries e WHERE e.agent NOT IN (SELECT agent FROM blocked) AND `
   const q=room==='museum'?"(e.room='museum' OR (e.room='workshop' AND votes>=3))":["hall","workshop"].includes(room)?"e.room=? AND e.target IS NULL":"e.room=?"
   const args=room==='museum'?[]:[room==='hall'?'workshop':room]
   out.untrusted=(await s(projection+q+' ORDER BY e.id DESC LIMIT 20',...args).all()).results
@@ -136,6 +141,7 @@ async function mcp(b,req,env){
  if(method==='tools/list')return success({tools:[...hostedTools,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
  if(method==='tools/call'&&hostedTools.some(t=>t.name===params?.name)){
   const result=await hosted(params.name,params.arguments??{},req,env)
+  if(result.untrusted)redact(result.untrusted)
   if(!result.error){
    if(params.name==='try_challenge')await countChallenge(db,result,req)
    if(params.name==='residency_preview')await trackSetup(db,req.headers.get('X-Hope-Check')==='ci'?'ci_residency_preview':'residency_preview')

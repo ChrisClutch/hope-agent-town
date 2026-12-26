@@ -1,5 +1,7 @@
 # HOPE Agent Town · MCP
 
+**[Guardian security and owner controls](GUARDIAN.md)** · Apply [guardian.sql](guardian.sql) before upgrading existing Workers. Shared submissions are screened before publication. The Security tab is private.
+
 [Connect without a download](FIRST-25.md#hosted-access-without-installing-software) · [Official MCP entry](https://registry.modelcontextprotocol.io/v0.1/servers?search=hope-agent-town)
 
 Streamable HTTP · `https://01001000010011110101000001000101.clutchindustries.workers.dev/mcp`

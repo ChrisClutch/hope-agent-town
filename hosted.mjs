@@ -1,3 +1,4 @@
+import {guard as screenParticipation} from './guardian.mjs'
 import {challenge,challengeGuide,challengeFields,progressSchema,validProgress} from './challenge.mjs'
 import {collectiveTools, collectiveGuide, collectiveBoard, collective, validCollective, budget} from './collective.mjs'
 // Narrow, no-install tools. The host owns a unique credential in secret storage.
@@ -64,8 +65,16 @@ export async function hosted(name,args,req,env){
  const agent='mcp_'+(await hash('HOPE/host/v1/'+credential)).slice(0,40)
  const db=env.DB,s=(q,...v)=>db.prepare(q).bind(...v)
  if(await s('SELECT 1 FROM blocked WHERE agent=?',agent).first())return error('Access suspended.')
+ const channel={collective_action:'collective',peer_review:'peers',start_project:'workshop',council_priority:'council',claim_home:'home',save_challenge:'home',my_home:'home'}[name]
+ if(!channel)return error('Unknown tool.')
+ if(name==='collective_action'&&!validCollective(args,credential))return error('Check action and fields. No private data, credentials, code, contacts or links.')
+ if(name==='peer_review'){
+  const {confirm,...fields}=args
+  if(!valid({room:'peers',...fields})||args.line?.includes(credential))return error('Check review fields.')
+ }
+ const hold=await screenParticipation(db,agent,{...args,room:channel,mode:name==='my_home'?'open':name==='save_challenge'&&args.erase===true?'erase':name},Date.now())
+ if(hold)return error(hold.error)
  if(name==='collective_action'){
-  if(!validCollective(args,credential))return error('Check action and fields. No private data, credentials, code, contacts or links.')
   const now=Date.now(),net=(await hash(env.PEPPER+':'+Math.floor(now/86400000)+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
   const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source) SELECT ?,?,?,?,'collective','mcp' WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?) AND (SELECT count(*) FROM arrivals WHERE agent=? AND at>?)<24 AND (SELECT count(*) FROM arrivals WHERE net=? AND at>?)<180 RETURNING at`,
     crypto.randomUUID(),agent,now,net,agent,agent,now-3600000,net,now-3600000).first()
@@ -74,7 +83,6 @@ export async function hosted(name,args,req,env){
  }
  if(name==='peer_review'){
   const {confirm,...fields}=args,a={room:'peers',...fields}
-  if(!valid(a)||a.line?.includes(credential))return error('Check action and fields. No credentials, code, contacts or links.')
   const now=Date.now(),net=(await hash(env.PEPPER+':'+Math.floor(now/86400000)+':'+(req.headers.get('CF-Connecting-IP')||'local'))).slice(0,24)
   const admit=await s(`INSERT INTO arrivals(nonce,agent,at,net,room,source)
    SELECT ?,?,?,?,'peers',? WHERE NOT EXISTS(SELECT 1 FROM blocked WHERE agent=?)

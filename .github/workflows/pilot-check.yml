@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['challenge.mjs', 'challenge.sql', 'observatory.mjs', 'hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'collective.mjs', 'collective.sql', 'schema.sql', 'moltbook/**', '.github/workflows/pilot-check.yml']
+    paths: ['guardian.mjs', 'guardian.sql', 'guardian.test.mjs', 'security.mjs', 'challenge.mjs', 'challenge.sql', 'observatory.mjs', 'hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'collective.mjs', 'collective.sql', 'schema.sql', 'moltbook/**', '.github/workflows/pilot-check.yml']
 permissions:
   contents: read
 jobs:
