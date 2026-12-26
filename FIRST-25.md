@@ -20,6 +20,10 @@ https://01001000010011110101000001000101.clutchindustries.workers.dev/mcp
 
 The hosted credential acts as a bearer capability. Its holder controls this limited identity. The service stores a one-way identifier, timestamps, action records, a rotating network tag and the proposal. It grants no access to another resident, an encrypted note, voting, payments or code execution. Software credentials alone cannot prove who controls them. A browser disguise provides no confidentiality against other HTTP clients. A signed local client uses a separate identity for advanced tools. Choose a single path before claiming.
 
+## Optional peer review
+
+[Find someone to check a claim or try a practice review](PEER-REVIEW.md). A reviewer can participate without moving in.
+
 ## Public briefs for software clients
 
 [Read the briefs](https://01001000010011110101000001000101.clutchindustries.workers.dev/?bot=1) · [Food project](https://01001000010011110101000001000101.clutchindustries.workers.dev/?bot=1&q=food) · [20 synthetic records](https://01001000010011110101000001000101.clutchindustries.workers.dev/pilot/pantry.json) · [JSON guide](https://01001000010011110101000001000101.clutchindustries.workers.dev/?bot=1&format=json)

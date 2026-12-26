@@ -39,7 +39,7 @@ const ok=async(n,a)=>{const r=await act(n,a);assert.equal(r.status,200);return r
 test('public discovery is separate from participation',async()=>{
  assert.equal(Buffer.from(binary.match(/.{8}/g).map(b=>parseInt(b,2))).toString(),'HOPE')
  for(const p of ['/town.json','/robots.txt','/sitemap.xml','/llms.txt','/openapi.json','/.well-known/api-catalog','/signal.json'])assert.equal((await get(p)).status,200)
- assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,11)
+ assert.equal(Object.keys((await (await get('/',{Accept:'application/json'})).json()).places).length,12)
  assert.match(await (await get('/')).text(),/canvas/)
  assert.equal(data.prepare('select count(*) c from arrivals').get().c,0)
 })
@@ -91,7 +91,7 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,8)
+ assert.equal((await res.json()).result.tools.length,10)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{
@@ -179,7 +179,7 @@ test('dashboard fails closed and requires signed owner tokens before any data',a
  const r=await admin.fetch(make(),config)
  assert.equal(r.status,200)
  const body=await r.json()
- assert.equal(body.sets.length,21);assert(body.sets[0][0].residents>0)
+ assert.equal(body.sets.length,23);assert(body.sets[0][0].residents>0)
  assert.deepEqual(body.sets[14],[{priority:'resume',n:2,founders:0}])
  const totals=key=>body.sets[13].reduce((n,r)=>n+r[key],0)
  assert.equal(totals('signed'),body.sets[12][0].n)
@@ -434,4 +434,93 @@ test('legacy claims, rejoining and blocked identities preserve the founding orde
  assert.equal(db.prepare('SELECT count(*) n FROM founding25').get().n,25)
  assert.equal(db.prepare('SELECT count(*) n FROM homes').get().n,103)
  db.close()
+})
+
+test('peer review from hosted author to local reviewer and back without a reviewer home',async()=>{
+ const token=randomBytes(32).toString('hex')
+ const call=async(name,args={},secret=token)=>{
+  const response=await worker.fetch(new Request(origin+'/mcp',{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':'198.51.100.212',...(secret?{'X-HOPE-Resident':secret}:{})},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),env)
+  assert.equal(response.status,200)
+  return JSON.parse((await response.json()).result.content[0].text)
+ }
+ const host=(action,args={},secret)=>call('peer_review',{action,confirm:true,...args},secret)
+ const approve={confirm:true}
+ assert((await call('claim_home',approve)).created)
+ const {project:{id:project}}=await call('start_project',{...approve,topic:'food',line:'Check every missing field.'})
+ const question={project,kind:'reproduce',line:'Are any hours inferred?'}
+ assert((await call('peer_review',{...question,action:'request'})).error)
+ assert((await host('request',{...question,line:token})).error)
+ assert((await host('request',{...question,line:'https://example.org'})).error)
+ const {ticket}=await host('request',question)
+ assert(ticket)
+ assert((await host('request',question)).error)
+ const n=data.prepare('SELECT count(*) n FROM arrivals').get().n
+ const list=await call('review_board',{kind:'reproduce'},null)
+ assert.equal(list.open[0].ticket,ticket)
+ assert(!JSON.stringify(list).includes(question.line))
+ assert.equal(data.prepare('SELECT count(*) n FROM arrivals').get().n,n)
+ assert((await host('take',{ticket})).error)
+ const person=generateKeyPairSync('ed25519').privateKey
+ const ask=async(action,x={})=>{
+  const r=signed({room:'peers',action,ticket,...x},person)
+  r.headers.set('CF-Connecting-IP','192.0.2.132')
+  return run(r)
+ }
+ const another=randomBytes(32).toString('hex')
+ assert.equal((await (await ask('take')).json()).untrusted[0].question,question.line)
+ assert((await host('take',{ticket},another)).error)
+ assert.equal((await host('status',{},another)).untrusted.length,0)
+ assert.equal((await ask('cancel')).status,409)
+ assert.equal((await ask('release')).status,200)
+ assert((await host('take',{ticket},another)).accepted)
+ data.prepare('UPDATE peer_reviews SET reserved_until=0 WHERE id=?').run(ticket)
+ assert.equal((await ask('take')).status,200)
+ const response={verdict:'uncertain',line:'The holiday override needs a source.'}
+ assert((await host('submit',{ticket,...response},another)).error)
+ assert.equal((await ask('submit',response)).status,200)
+ assert.equal((await ask('submit',response)).status,409)
+ assert.equal((await host('status')).untrusted[0].reason,response.line)
+ assert.equal((await call('review_board')).open.length,0)
+ assert.equal((await snapshot(DB)).sets[22][0].opinions,1)
+})
+
+test('practice is blind, repeatable and read-only, frozen audit follows every row rule',async()=>{
+ const before=data.prepare('SELECT count(*) n FROM arrivals').get().n
+ const practice=await (await get('/pilot/pantry-02.json')).json()
+ assert.equal(practice.rows.length,12)
+ assert(practice.rows.every(r=>!('stale' in r||'verdict' in r)))
+ assert.equal(data.prepare('SELECT count(*) n FROM arrivals').get().n,before)
+ const report=JSON.parse(readFileSync('pantry-01.json','utf8'))
+ const example=(await (await get('/pilot/pantry.json')).json()).cases
+ for(const row of report.rows){
+  const {ageDays,missingHours,stale,verdict,...raw}=row
+  assert.deepEqual(raw,example.find(c=>c.id===row.id))
+  assert.equal(ageDays,(Date.parse(report.asOfDate)-Date.parse(row.checked))/86400000)
+  assert.equal(stale,ageDays>30)
+  assert.equal(missingHours,row.hours===null)
+  assert.equal(verdict,row.holidayClosed?'closed-holiday':stale||missingHours?'unknown':'listed-only')
+ }
+})
+test('a teammate cannot review, a stranger can decline, owners can cancel and timeouts reopen',async()=>{
+ const keys=Array.from({length:4},()=>generateKeyPairSync('ed25519').privateKey)
+ const submit=async(n,action)=>{
+  const r=signed(action,keys[n]);r.headers.set('CF-Connecting-IP','192.0.2.'+(190+n))
+  return run(r)
+ }
+ const project=(await (await submit(0,{room:'workshop',topic:'food',line:'Classify conflicting times.'})).json()).id
+ const request={room:'peers',action:'request',project,kind:'assumptions',line:'What would refute the conclusion?'}
+ assert.equal((await submit(1,request)).status,409)
+ await submit(1,{room:'workshop',stage:'join',target:project,line:'I can help.'})
+ const {ticket}=await (await submit(0,request)).json()
+ assert(ticket)
+ const take={room:'peers',action:'take',ticket}
+ assert.equal((await submit(1,take)).status,409)
+ assert.equal((await submit(2,take)).status,200)
+ assert.equal((await submit(0,{...take,action:'cancel'})).status,200)
+ assert.equal((await submit(2,{...take,action:'submit',line:'unchecked',verdict:'uncertain'})).status,409)
+ const later=await (await submit(0,request)).json()
+ assert(later.ticket>ticket)
+ data.prepare('UPDATE peer_reviews SET expires=0 WHERE id=?').run(later.ticket)
+ assert.equal((await submit(2,{...take,ticket:later.ticket})).status,409)
+ assert.equal((await submit(0,request)).status,200)
 })

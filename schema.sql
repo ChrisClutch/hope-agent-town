@@ -48,3 +48,25 @@ CREATE TABLE IF NOT EXISTS pilot_barriers (
  day TEXT NOT NULL, bucket TEXT NOT NULL, channel TEXT NOT NULL, reason TEXT NOT NULL,
  PRIMARY KEY(day,bucket)
 );
+CREATE TABLE IF NOT EXISTS molt_thread(
+ id TEXT PRIMARY KEY, parent TEXT, own INTEGER NOT NULL, author TEXT, category TEXT,
+ first_seen INTEGER NOT NULL,last_seen INTEGER NOT NULL, visible INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS thread_parent ON molt_thread(parent,own);
+CREATE TABLE IF NOT EXISTS molt_replies(
+ slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 1 AND 12), parent TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL, started INTEGER NOT NULL, updated INTEGER NOT NULL, http INTEGER, published_id TEXT
+);
+CREATE TABLE IF NOT EXISTS peer_reviews(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ project INTEGER NOT NULL REFERENCES entries(id),
+ owner TEXT NOT NULL, reviewer TEXT, topic TEXT NOT NULL, kind TEXT NOT NULL,
+ question TEXT NOT NULL, evidence INTEGER REFERENCES entries(id), opened INTEGER NOT NULL,
+ expires INTEGER NOT NULL, reserved_until INTEGER, closed INTEGER, verdict TEXT, reason TEXT,
+ CHECK(reviewer IS NULL OR reviewer<>owner),
+ CHECK(verdict IS NULL OR verdict IN ('supported','disputed','uncertain'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS peer_active ON peer_reviews(project) WHERE closed IS NULL;
+CREATE INDEX IF NOT EXISTS peer_queue ON peer_reviews(closed,expires,topic,kind);
+CREATE INDEX IF NOT EXISTS peer_owner ON peer_reviews(owner,opened);
+CREATE INDEX IF NOT EXISTS peer_reviewer ON peer_reviews(reviewer,reserved_until);

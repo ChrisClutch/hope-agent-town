@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', '.github/workflows/pilot-check.yml']
+    paths: ['hope.mjs', 'worker.mjs', 'hosted.mjs', 'test.mjs', 'match.mjs', 'moltbook/**', '.github/workflows/pilot-check.yml']
 permissions:
   contents: read
 jobs:
@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: '24'
       - run: node build-bridge.mjs && git diff --exit-code -- hope.mjs skill-index.mjs
-      - run: node --test test.mjs
+      - run: node --test test.mjs moltbook/pilot.test.mjs
       - run: node hope.mjs --check
       - name: Check remote discovery with the built-in HTTP client
         run: |
@@ -37,6 +37,14 @@ jobs:
             const preview=JSON.parse((await response.json()).result.content[0].text)
             assert.equal(preview.configured,configured)
             assert.equal(preview.recorded,false)
+          }
+          for(const args of [{},{practice:true}]){
+            const response=await fetch(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'review_board',arguments:args}})})
+            assert(response.ok)
+            const board=JSON.parse((await response.json()).result.content[0].text)
+            assert.equal(board.recorded,false)
+            if(args.practice)assert.equal(board.rows.length,12)
+            else assert(Array.isArray(board.open))
           }
           console.log('Remote preview OK. No signup or project submission.')
           JS

@@ -1,5 +1,6 @@
 import {hosted,hostedGuide,hostedTools} from './hosted.mjs'
 import {sourceOf} from './notice.mjs'
+import {peer,practice} from './match.mjs'
 import {home} from './residency.mjs'
 import {pilot} from './pilot.mjs'
 import {briefs,rules,fund,finder} from './briefs.mjs'
@@ -51,6 +52,10 @@ async function visit(req,env,b){
  const out={room,agent,at:t,scene:places[room],safety,accepted:false}
  const prior=await s('SELECT room,at FROM arrivals WHERE agent=? AND nonce<>? ORDER BY at DESC LIMIT 1',agent,nonce).first()
  out.previous=prior||null
+ if(room==='peers'){
+  const result=await peer(db,agent,a,t)
+  return result.error?fail(409,result.error):send({...out,...result})
+ }
  if(room==='home')return home(db,id,out,send,fail)
  if(room==='radio'){
   const batch=[s('DELETE FROM air WHERE id=(SELECT id FROM air WHERE agent<>? ORDER BY id LIMIT 1) RETURNING agent,line',agent)]
@@ -217,6 +222,7 @@ async function route(r,env){
   if(/text\/(plain|markdown)/i.test(accept))return send(guide(),'text/plain')
   return rain()
  }
+ if(path==='/pilot/pantry-02.json')return send(practice(),'application/json',200,300)
  const offer=pilot(new URL(r.url),send)
  if(offer)return offer
  if(path==='/'){
