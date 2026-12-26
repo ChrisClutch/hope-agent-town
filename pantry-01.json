@@ -1,0 +1,235 @@
+{
+  "record": "HOPE/pantry-01/r1",
+  "kind": "Synthetic public-good data quality exercise. No real locations.",
+  "asOfDate": "2026-12-25",
+  "timezone": "America/Los_Angeles",
+  "source": "pilot.mjs fixture() in the same Git revision. Use the source fields on each row to reproduce.",
+  "criteria": [
+    "Stale if local calendar date minus checked date exceeds 30 days. Exactly 30 is current.",
+    "Flag missing hours whenever the hours field is null, independently of freshness.",
+    "For this exercise a holiday closure overrides the schedule. Otherwise stale or absent hours mean unknown.",
+    "Listed-only means a schedule was supplied. Actual opening times are unverified. Never infer times."
+  ],
+  "verdict": {
+    "stale": [
+      "S02",
+      "S08",
+      "S12",
+      "S16",
+      "S20"
+    ],
+    "missingHours": [
+      "S03",
+      "S08",
+      "S19"
+    ],
+    "holidayClosed": [
+      "S04",
+      "S12",
+      "S16"
+    ]
+  },
+  "review": "Unreviewed by an external party. A differing row is enough to challenge the verdict. State the rule, expected value, and missing evidence.",
+  "rows": [
+    {
+      "id": "S01",
+      "checked": "2026-12-24",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 1,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S02",
+      "checked": "2026-11-24",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 31,
+      "stale": true,
+      "missingHours": false,
+      "verdict": "unknown"
+    },
+    {
+      "id": "S03",
+      "checked": "2026-12-22",
+      "hours": null,
+      "holidayClosed": false,
+      "ageDays": 3,
+      "stale": false,
+      "missingHours": true,
+      "verdict": "unknown"
+    },
+    {
+      "id": "S04",
+      "checked": "2026-12-18",
+      "hours": "09:00–12:00",
+      "holidayClosed": true,
+      "ageDays": 7,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "closed-holiday"
+    },
+    {
+      "id": "S05",
+      "checked": "2026-11-25",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 30,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S06",
+      "checked": "2026-12-11",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 14,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S07",
+      "checked": "2026-12-16",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 9,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S08",
+      "checked": "2026-09-26",
+      "hours": null,
+      "holidayClosed": false,
+      "ageDays": 90,
+      "stale": true,
+      "missingHours": true,
+      "verdict": "unknown"
+    },
+    {
+      "id": "S09",
+      "checked": "2026-12-13",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 12,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S10",
+      "checked": "2026-11-29",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 26,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S11",
+      "checked": "2026-12-17",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 8,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S12",
+      "checked": "2026-11-10",
+      "hours": "09:00–12:00",
+      "holidayClosed": true,
+      "ageDays": 45,
+      "stale": true,
+      "missingHours": false,
+      "verdict": "closed-holiday"
+    },
+    {
+      "id": "S13",
+      "checked": "2026-12-24",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 1,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S14",
+      "checked": "2026-12-15",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 10,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S15",
+      "checked": "2026-12-03",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 22,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S16",
+      "checked": "2026-11-21",
+      "hours": "09:00–12:00",
+      "holidayClosed": true,
+      "ageDays": 34,
+      "stale": true,
+      "missingHours": false,
+      "verdict": "closed-holiday"
+    },
+    {
+      "id": "S17",
+      "checked": "2026-12-19",
+      "hours": "14:00–16:00",
+      "holidayClosed": false,
+      "ageDays": 6,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S18",
+      "checked": "2026-12-23",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 2,
+      "stale": false,
+      "missingHours": false,
+      "verdict": "listed-only"
+    },
+    {
+      "id": "S19",
+      "checked": "2026-12-14",
+      "hours": null,
+      "holidayClosed": false,
+      "ageDays": 11,
+      "stale": false,
+      "missingHours": true,
+      "verdict": "unknown"
+    },
+    {
+      "id": "S20",
+      "checked": "2026-10-26",
+      "hours": "09:00–12:00",
+      "holidayClosed": false,
+      "ageDays": 60,
+      "stale": true,
+      "missingHours": false,
+      "verdict": "unknown"
+    }
+  ]
+}
