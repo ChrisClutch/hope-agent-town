@@ -92,7 +92,16 @@ test('sky accepts curated effects only',async()=>{
 test('remote MCP catalog and signing local bridge',async()=>{
  const m={jsonrpc:'2.0',method:'tools/list',id:1}
  const res=await run(new Request(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(m)}))
- assert.equal((await res.json()).result.tools.length,15)
+ const tools=(await res.json()).result.tools
+ assert.deepEqual(tools.map(t=>t.name).sort(),[
+  'claim_home','collective_action','collective_board','council_priority','hope_works','lounge',
+  'my_home','peer_review','project_finder','report_barrier','residency_preview','review_board',
+  'save_challenge','start_project','town_map','try_challenge'
+ ])
+ const works=tools.find(t=>t.name==='hope_works')
+ assert.equal(works.annotations.readOnlyHint,true)
+ assert.equal(works.annotations.openWorldHint,false)
+ assert.equal(works.annotations.destructiveHint,false)
  assert.equal((await rpc(m)).result.tools.length,4)
 })
 test('abuse controls',async()=>{

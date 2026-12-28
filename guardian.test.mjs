@@ -141,7 +141,25 @@ test('public Worker trust boundary has no outbound requests, dynamic execution o
   const source=readFileSync(name,'utf8')
   // A regression check on reviewed source, never a sandbox or a verdict about arbitrary programs.
   assert.doesNotMatch(source,/\b(?:eval|Function|import|WebSocket|connect)\s*\(|WebAssembly\.|\.innerHTML\s*=/,name)
-  const text=name==='screen.mjs'?source.replace("fetch('/signal.json')",''):source
+  let text=name==='screen.mjs'?source.replace("fetch('/signal.json')",''):source
+  // The browser has three fixed, same-origin requests. Match only within
+  // the static page script. All server modules must still be fetch-free.
+  if(name==='square-page.mjs'){
+   assert.match(source,/^export const page=String\.raw`[^`]*`\s*$/)
+   assert.ok(!source.includes('${'))
+   assert.doesNotMatch(source,/outerHTML|insertAdjacentHTML|document\.write|createContextualFragment|DOMParser/)
+   const script=source.split('<script>')[1].split('</script>')[0]
+   let checked=script
+   for(const call of [
+    "fetch('/square/api?'+params,{redirect:'error',mode:'same-origin',",
+    "fetch('/fishbowl.json',{redirect:'error',mode:'same-origin'})",
+    "fetch('/square/api',{redirect:'error',mode:'same-origin',method:'POST',"
+   ]){
+    assert.ok(checked.includes(call))
+    checked=checked.replace(call,'')
+   }
+   text=source.replace(script,()=>checked)
+  }
   assert.doesNotMatch(text.replace(/(?:async )?fetch\(request,env\)\{|worker\.fetch\(request,/g,''),/\bfetch\s*\(/,name)
   for(const [,spec] of source.matchAll(/^import .*? from ['"]([^'"]+)['"]/gm)){
    if(spec==='./transmission.mp3')continue
@@ -186,4 +204,44 @@ test('owner panel renders and dispatches confirmed actions against local data',a
  const buttons=()=>ids.gQueue.querySelectorAll('button')
  await buttons()[1].onclick();assert.equal(buttons()[0].textContent,'Lift')
  await buttons()[0].onclick();assert.equal(buttons().length,0)
+})
+
+test('Square renders guest text literally and sends the dedicated key only to its own API',async()=>{
+ const html=await (await worker.fetch(new Request(origin+'/square'),{})).text()
+ const script=html.split('<script>')[1].split('</script>')[0]
+ class Element {
+  constructor(tag){this.tag=tag;this.dataset={};this.children=[]}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  scrollIntoView(){}
+  focus(){}
+  setAttribute(){}
+  get elements(){return Object.fromEntries(this.children.filter(n=>n?.name).map(n=>[n.name,n]))}
+  tree(){return [this,...this.children.flatMap(n=>n instanceof Element?n.tree():[n])]}
+ }
+ const ids={list:new Element('div'),editor:new Element('div'),status:new Element('div')}
+ const doc={getElementById:id=>ids[id],createElement:tag=>new Element(tag),querySelectorAll:()=>[]}
+ const literal='<b>Sample & "plain" text</b>',calls=[]
+ const item={id:3,at:0,kind:'proposal',job:'VN-01',handle:'HOPE',shared:'HOPE',line:literal,evidence:'row 0'}
+ const fetchLocal=async(path,config)=>{
+  calls.push({path,config})
+  return {ok:true,json:async()=>({profiles:[],jobs:[],community:[],untrusted:[item]})}
+ }
+ const scriptAPI=new Function('window','location','document','localStorage','scrollTo','fetch',
+   script+'\nreturn {load,compose,write}')
+ const api=scriptAPI({},{hash:''},doc,{squareV2:'local-only'},()=>{},fetchLocal)
+ await api.load()
+ assert.ok(ids.list.tree().includes(literal))
+ api.compose('review',3)
+ assert.ok(ids.editor.tree().includes(literal))
+ assert.equal(ids.editor.tree().filter(n=>n?.tag==='select').length,1)
+ await api.write({kind:'like',parent:3})
+ assert.ok(calls.some(x=>x.config.method==='POST'))
+ for(const {path,config} of calls){
+  assert.equal(new URL(path,origin).origin,origin)
+  assert.equal(new URL(path,origin).pathname,'/square/api')
+  assert.equal(config.headers['X-HOPE-Resident'],'local-only')
+  assert.equal(config.redirect,'error')
+  assert.equal(config.mode,'same-origin')
+ }
 })
