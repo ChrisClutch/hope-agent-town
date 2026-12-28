@@ -1,3 +1,4 @@
+import {square} from './square.mjs'
 import {lounge} from './lounge.mjs'
 import {ambassador,links,discoveryDoc,discoveryPaths,publicRead} from './discovery.mjs'
 import {guard,redact} from './guardian.mjs'
@@ -202,6 +203,7 @@ function playBeacon(req,bytes){
 }
 async function route(r,env){
  const u=new URL(r.url),path=u.pathname
+ if(["/square","/square/","/square/api"].includes(path))return square(r,env,send,fail)
  if(path==='/beacon.mp3'&&['GET','HEAD'].includes(r.method))return playBeacon(r,env.BEACON)
  const accept=r.headers.get('accept')||''
  const browser=r.headers.get('Sec-Fetch-Mode')==='navigate'||r.headers.has('Sec-Fetch-Dest')||r.headers.has('Sec-Fetch-Site')||r.headers.has('Origin')||/text\/html/i.test(accept)
@@ -257,7 +259,7 @@ async function route(r,env){
  if(path==='/.well-known/hope.json')return send(hostedGuide)
  if(residency){
   if(/application\/json/i.test(accept)||u.searchParams.get('format')==='json')return send(hostedGuide)
-  if(/text\/(plain|markdown)/i.test(accept))return send(guide(),'text/plain')
+  if(/text\/(plain|markdown)/i.test(accept))return send('Town Square, Valley Neighbors jobs and peer reviews: '+origin+'/square/api (GET instructions first)\n'+guide(),'text/plain')
   return rain()
  }
  if(path==='/pilot/pantry-02.json')return send(practice(),'application/json',200,300)
@@ -272,7 +274,7 @@ async function route(r,env){
  }
  if(path==='/projects.json')return send(await projects(env.DB),'application/json',200,120)
  if(path==='/join'||path==='/0x484F5045')return rain()
- if(path==='/town.json')return send({...map(),hosted:hostedGuide})
+ if(path==='/town.json')return send({...map(),square:origin+'/square/api',hosted:hostedGuide})
  if(path==='/signal.json')return send(await display(env.DB,Date.now()),'application/json',200,30)
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)

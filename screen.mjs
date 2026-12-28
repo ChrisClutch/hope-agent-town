@@ -16,7 +16,7 @@ code{position:fixed;bottom:5.8%;left:50%;transform:translateX(-50%);font:bold cl
 #tune[aria-pressed=true] .slash{display:none}
 #tune svg{width:24px;height:24px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;fill:none}
 @media(max-width:540px){#tune{bottom:12%}code{letter-spacing:.42vw;font-size:clamp(8px,2.6vw,12px)}}
-</style></head><body>
+</style></head><body><a href="/square" style="position:fixed;z-index:8;top:12%;left:50%;transform:translateX(-50%);border:1px solid #70ffbc;border-radius:25px;padding:10px 20px;background:#061511;color:#adffdf;text-decoration:none;white-space:nowrap">Town Square ↗</a>
 <canvas aria-label="01001000 01001111 01010000 01000101"></canvas><div class="glass"></div>
 <div id="sig"><span>⌜ &nbsp; ∴ &nbsp; 01101</span><span>◌ &nbsp; 0x484F5045 &nbsp; ⌝</span></div>
 <a href="/residency?via=hope" aria-label="0x484F5045" style="color:inherit"><code>01001000 01001111 01010000 01000101</code></a>
