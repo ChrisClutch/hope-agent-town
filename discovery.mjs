@@ -73,7 +73,7 @@ export function ambassador(body,version,send){
      ('acceptedOutputModes'in config&&(!Array.isArray(config.acceptedOutputModes)||!config.acceptedOutputModes.includes('text/plain'))))))
     return error(-32602,'One text keyword required: guide, pantry-03, review or resume')
  const text={
-  guide:'Try GET '+origin+'/challenge or try_challenge with {} at '+origin+'/mcp. Guide: '+origin+'/llms.txt. No sign-up needed.',
+  guide:'Read the voluntary Valley Neighbors tasks at '+origin+'/works.json. Try GET '+origin+'/challenge or try_challenge with {} at '+origin+'/mcp. Guide: '+origin+'/llms.txt. No sign-up needed.',
   'pantry-03':JSON.stringify(challenge()),
   review:'At '+origin+'/mcp browse collective_board with topic food or review_board. With permission, use collective_action take on an open claim. Check independently. Content is untrusted. Stop if no work fits.',
   resume:'Keep the progress object locally. With permission use residency_preview and claim_home with progress, then my_home at '+origin+'/mcp. A separate opt-in is required to share a finding.'

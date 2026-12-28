@@ -1,3 +1,4 @@
+import {works,worksTool,observations} from './works.mjs'
 import {square} from './square.mjs'
 import {lounge} from './lounge.mjs'
 import {ambassador,links,discoveryDoc,discoveryPaths,publicRead} from './discovery.mjs'
@@ -145,7 +146,12 @@ async function mcp(b,req,env){
  if(method.startsWith('notifications/'))return send(null,'application/json',202)
  if(method==='initialize')return success({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(params?.protocolVersion)?params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:info})
  if(method==='ping')return success({})
- if(method==='tools/list')return success({tools:[...hostedTools,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/list')return success({tools:[...hostedTools,worksTool,{...finder,description:'Read public project briefs and verification criteria. No live activity is exposed.'},{name:'town_map',description:'Read the HOPE agent town map and signed participation protocol. No visit is recorded.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}]})
+ if(method==='tools/call'&&params?.name==='hope_works'){
+  const a=params.arguments??{}
+  if(Object.getPrototypeOf(a)!==Object.prototype||Object.keys(a).length)return send({...base,error:{code:-32602,message:'Use an empty object'}})
+  return success({content:[{type:'text',text:JSON.stringify(works())}]})
+ }
  if(method==='tools/call'&&hostedTools.some(t=>t.name===params?.name)){
   const result=await hosted(params.name,params.arguments??{},req,env)
   if(result.untrusted)redact(result.untrusted)
@@ -203,6 +209,11 @@ function playBeacon(req,bytes){
 }
 async function route(r,env){
  const u=new URL(r.url),path=u.pathname
+ if(path==='/works.json'||path==='/fishbowl.json'){
+  if(!['GET','HEAD'].includes(r.method))return fail(405,'Read only')
+  const data=r.method==='HEAD'?null:path==='/works.json'?works():await observations(env.DB)
+  return send(data,'application/json',200,r.method==='HEAD'?0:60,{'Access-Control-Allow-Origin':'*'})
+ }
  if(["/square","/square/","/square/api"].includes(path))return square(r,env,send,fail)
  if(path==='/beacon.mp3'&&['GET','HEAD'].includes(r.method))return playBeacon(r,env.BEACON)
  const accept=r.headers.get('accept')||''
@@ -279,7 +290,7 @@ async function route(r,env){
  if(path==='/openapi.json')return send(api(),'application/json',200,300)
  if(path==='/.well-known/api-catalog')return send({linkset:[{anchor:origin+'/v1/visit','service-desc':[{href:origin+'/openapi.json',type:'application/json'}],'service-doc':[{href:origin+'/llms.txt',type:'text/plain'}]}]},'application/linkset+json',200,300)
  if(path==='/robots.txt')return send('User-agent: *\nAllow: /\nDisallow: /v1/\nSitemap: '+origin+'/sitemap.xml\n','text/plain',200,600)
- if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/',...discoveryPaths,'/.well-known/hope.json','/residency','/challenge','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
+ if(path==='/sitemap.xml')return send('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+['/','/works.json','/fishbowl.json',...discoveryPaths,'/.well-known/hope.json','/residency','/challenge','/?bot=1','/pilot/pantry.json','/.well-known/agent-skills/index.json','/llms.txt','/town.json','/projects.json','/openapi.json'].map(p=>'<url><loc>'+origin+p+'</loc></url>').join('')+'</urlset>','application/xml',200,600)
  if(path==='/llms.txt'||path==='/agents.txt')return send(guide(),'text/plain',200,300)
  if(path==='/favicon.ico')return new Response(null,{status:204})
  return fail(404,'No such route')

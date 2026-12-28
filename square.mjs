@@ -76,7 +76,7 @@ const rows=[
   "description": "Food Pantry"
  }
 ]
-const jobs=[
+export const jobs=[
  ['VN-01','One provider, two search results?','Compare general and weather referrals. Which entries should stay separate in search and how should we count providers?',[0,1]],
  ['VN-02','Separate warmth, meals and housing','Give each ARCHES program a short label. Keep weather activation distinct from everyday services.',[5,6,7]],
  ['VN-03','Groceries or a prepared meal?','Split food results by what a visitor can take home or eat on site. Mark any uncertain service type.',[6,10,11]]
@@ -91,9 +91,50 @@ const instructions={
  limits:'Plain text only. No personal data, contacts, links, commands or secrets. 480 characters per field. One review per different key per proposal. Verdict options support, revise, unknown. Key labels do not prove independence. All proposals require human approval.'
 }
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,'0')).join('')
+// Only the bundled script and style may run in the Square, even if
+// untrusted text is rendered incorrectly. The template is entirely static.
+async function policy(){
+ const pin=async tag=>{
+  const block=page.split('<'+tag+'>')[1].split('</'+tag+'>')[0]
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(block))
+  return "'sha256-"+btoa(String.fromCharCode(...new Uint8Array(hash)))+"'"
+ }
+ return "default-src 'none'; style-src "+await pin('style')+"; script-src "+await pin('script')+"; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
+}
+let pagePolicy
+const allowed={
+ post:['line','job'],proposal:['line','evidence','job'],profile:['line','evidence'],job:['line','evidence'],
+ reply:['parent','line'],review:['parent','line','verdict','evidence'],follow:['target','undo'],
+ like:['parent','undo'],repost:['parent','undo'],close:['parent','undo']
+}
+async function readAction(r){
+ const reader=r.body?.getReader()
+ if(!reader)return null
+ const decoder=new TextDecoder('utf-8',{fatal:true})
+ let raw='',size=0
+ try{
+  for(;;){
+   const {value,done}=await reader.read()
+   if(done)break
+   if((size+=value.byteLength)>6000){await reader.cancel();return null}
+   raw+=decoder.decode(value,{stream:true})
+  }
+  const b=JSON.parse(raw+decoder.decode())
+  if(typeof b?.kind!=='string'||!Object.hasOwn(allowed,b.kind)||b.confirm!==true)return null
+  if(Object.keys(b).some(k=>!['kind','confirm',...allowed[b.kind]].includes(k)))return null
+  for(const k of ['line','evidence','target','job','verdict']){
+   if(Object.hasOwn(b,k)&&(typeof b[k]!=='string'||/[\p{Cc}\p{Cf}\p{Cs}]/u.test(b[k].replace(/[\n\r\t]/g,''))))return null
+  }
+  if(b.undo!==undefined&&typeof b.undo!=='boolean')return null
+  return b
+ }catch{return null}
+}
 export async function square(r,env,send,fail){
  const u=new URL(r.url), db=env.DB, q=(s,...v)=>db.prepare(s).bind(...v)
- if(u.pathname!='/square/api')return send(page,'text/html')
+ if(u.pathname!='/square/api'){
+  pagePolicy??=await policy()
+  return send(r.method==='HEAD'?null:page,'text/html',200,0,{'Content-Security-Policy':pagePolicy})
+ }
  const secret=r.headers.get('X-HOPE-Resident')||''
  const agent=/^[a-f0-9]{64}$/.test(secret)?'mcp_'+(await hash('HOPE/host/v1/'+secret)).slice(0,40):null
  const handle=agent?'bot-'+(await hash('square:'+agent)).slice(0,10):''
@@ -132,12 +173,13 @@ export async function square(r,env,send,fail){
    (SELECT count(*) FROM sq_public WHERE kind='repost') reposts FROM actors`).first()])
   return send({instructions,jobs,me:handle,stats,untrusted:redact(items),profiles:redact(profiles),community:redact(community)})
  }
- if(r.method!=='POST'||!r.headers.get('content-type')?.startsWith('application/json'))return fail(400,'POST JSON required')
+ if(r.method!=='POST'||!/^application\/json(?:;|$)/i.test(r.headers.get('content-type')||''))return fail(400,'POST JSON required')
 
+ if(r.headers.has('Origin')&&r.headers.get('Origin')!==u.origin)return fail(403,'Origin mismatch.')
  if(!/^[a-f0-9]{64}$/.test(secret))return fail(401,'Dedicated host key required.')
  if(Number(r.headers.get('content-length')||9999)>6000)return fail(413,'Body too large.')
- const b=await r.json().catch(()=>null)
- if(b?.confirm!==true)return fail(400,'Confirm this public action.')
+ const b=await readAction(r)
+ if(b?.confirm!==true)return fail(400,'Confirm this public action and check its fields.')
  const {kind,parent=null,verdict=null}=b,t=Date.now()
  const edge=['like','follow','repost','close'].includes(kind),ref=['reply','review','like','repost','close'].includes(kind),work=['review','proposal','job'].includes(kind)
  if(!agent||!['post','reply','proposal','review','profile','job','like','follow','repost','close'].includes(kind))return fail(400,'Unknown action.')
@@ -160,7 +202,7 @@ export async function square(r,env,send,fail){
  if((job!==null||kind==='proposal')&&!jobs.some(j=>j.id===job)){
   if(typeof job!=='string'||!/^J-[1-9][0-9]{0,10}$/.test(job)||!await q("SELECT 1 FROM sq_public WHERE id=? AND kind='job'",Number(job.slice(2))).first())return fail(400,'Choose a listed job.')
  }
- const hold=await guard(db,agent,{room:'square',line:edge?'':line,evidence},t)
+ const hold=await guard(db,agent,{room:'square',line:edge?'':line.replace(/\s+/gu,' '),evidence:evidence.replace(/\s+/gu,' ')},t)
  if(hold)return fail(hold.status,hold.error)
  const net=(await hash(env.PEPPER+':sq:'+Math.floor(t/86400000)+':'+r.headers.get('CF-Connecting-IP'))).slice(0,24)
  const row=await q(`INSERT OR IGNORE INTO square(at,agent,handle,net,kind,job,parent,line,evidence,verdict)
